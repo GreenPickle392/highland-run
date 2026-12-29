@@ -1,0 +1,9 @@
+node_modules
+dist
+*.local
+.DS_Store
+.vite
+*.tsbuildinfo
+
+# screenshots from testing, not part of the site
+Screenshot*.png

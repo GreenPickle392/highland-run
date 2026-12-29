@@ -1,0 +1,95 @@
+# Highland Run 2027
+
+A trip planner for a motorcycle group trip from Stuttgart to Scotland in August 2027:
+route map, day-by-day plan, places with photos, challenges, crew votes, bookings, a shared kitty and a packing list.
+English and German, switch with the flags at the top.
+
+No Google Cloud account and no API keys: the map, routing and place search use free OpenStreetMap services,
+photos and the sights search come from Wikipedia.
+
+## Run it locally
+
+You need [Node.js](https://nodejs.org) 22 or newer.
+
+```bash
+npm install
+npm run dev
+```
+
+The site opens at http://localhost:5173.
+
+### Testing as several riders
+
+- On first visit you pick your helmet (rider), then a short "How it works" guide opens. You can open it again
+  any time with the **?** at the top. Switch rider with the helmet at the top right, for example to vote as somebody else.
+- Two browser windows on the same computer stay in sync, so you can be Rider 1 in one and Rider 2 in the other.
+- Everything is saved in this browser only (localStorage). Under **Crew** (in the helmet menu at the top right) you can
+  download a backup, load it again, or start over with the original plan.
+
+## What it does
+
+| Section | What's in it |
+| --- | --- |
+| **Start** | What to do next, in six steps (dates, places, votes, route, bookings, packing), each with its status and a button that takes you there; the first open step is highlighted. **Dates and trip length**: change the start date (the whole plan moves), the end date, or the days at each base with − and +, and tick when the crew agreed. A "good to know" card with useful and fun facts, the challenges, **travel info for German citizens** (the must-haves: passport, UK ETA, licence and bike papers; then road rules, money and phone, customs, health, with links to the official pages), and the open questions to vote on: the way home (decides which plan the map shows), where we sleep (house, B&Bs, hostels, campsites or a mix) and the free day. |
+| **Route** | All days in a strip at the top, grouped in chapters, with the switch between the two ways home (A: ferry home, then Belgium; B: two more days, then split up). **Day and map**: the selected day with distance, riding time (+25% for riding as a group), its stops with photos, ideas and challenges nearby. Remove a stop with ✕, change the order with the arrows, change name, type, time and note in place. Add a place by searching for it, with one click on an idea near the day, or by clicking anywhere on the map. The ⋯ menu inserts a new day after this one or deletes the day; later dates move along. Every removal can be undone from the bar at the bottom. Right: the map with the real motorcycle route, numbered stops, main quests, places on other days and ideas (click a star to add it to the day, skip it, or make it a main or side quest). The **map filter** shows or hides main quests, side quests, ideas, skipped places, challenges and the other days' routes, or only one kind of place (castles, nature, roads, fun, food); each browser remembers its own filter. Tap "Main quest" / "Side quest" in a day's stop list to switch it. "Ride it in Google Maps", GPX download, "Play the trip". **Riding limit** (270 km a day to start, changeable in the overview, in a warning or under Crew; 0 turns it off): longer days get a red mark in the day strip and a warning with **Split into N days**, which puts nights on the way at a stop near the right place or on the road itself (named after the nearest town); on day 1 the start moves earlier so the ferry keeps its date. **Overview**: every day in one table (plan, sights, riding, bed, booking status), printable. |
+| **Places** | Every place with a photo from Wikipedia. Main quests (everyone is in) and side quests (the crew votes); any place can be switched between the two, and new places start as either. Every place is on a day, an idea for later, or skipped. Filters (just for fun, for riders, favourites, mine). A **live search** finds places in our list and sights on Wikipedia, in all of Scotland or near one day, with quick searches (castles, waterfalls, film locations …); save a find as an idea or put it on a day. "I want this" votes, crew favourites at 60% of the crew (5 of 8). |
+| **Challenges** | Sporty, funny, tasty and riding challenges with points (Ben Nevis, two Munros in Glen Coe, The Cobbler, Arthur's Seat at sunrise, a dip in the Fairy Pools, haggis, Bealach na Bà without putting a foot down …). Say "I'm in", tick "Done", and the leaderboard adds up the points. Add your own. |
+| **Wallet** | Bookings as tickets (to book, deposit, booked, optional) with prices or estimates. Each booking belongs to a day, so its date and nights follow the plan when dates change. An expense log in £ or €, who is up or down, and the fewest payments to settle up. |
+| **Packing** | A checklist for everyone (papers, bike, riding gear, weather, tech, ferry night, health): each rider ticks their own items or marks one "not for me". Group kit (tools, first aid kit, tyre repair …) is needed once: pick who brings it. A camping section appears once campsites lead the vote on where we sleep. Progress for you and the crew, and the rules worth knowing before you go, with a link to the travel info. |
+| **Crew** (helmet menu) | Riders (any number, starts with 8), names and helmet colours, trip settings (name, decision deadline, exchange rate), backup and reset. Backups from the first version still load. |
+
+## Free services used
+
+| What | Service | Notes |
+| --- | --- | --- |
+| Map tiles | [OpenFreeMap](https://openfreemap.org) | OpenStreetMap data, no key |
+| Routing | [Valhalla on FOSSGIS](https://valhalla1.openstreetmap.de) (motorcycle profile) | fallback: [OSRM demo server](https://project-osrm.org) |
+| Place search | [Photon by komoot](https://photon.komoot.io) | |
+| Photos, sights search | [Wikipedia](https://www.wikipedia.org) API | no key; photos are from Wikimedia Commons, the "Wikimedia" label links to each photo's author and licence. Looked-up photos are remembered in the browser for two weeks |
+| Navigation | Google Maps links ([Maps URLs](https://developers.google.com/maps/documentation/urls/get-started)) | plain links, no account or key |
+| Fonts | Rubik, Alfa Slab One | bundled with the site, no Google Fonts requests |
+
+The routes of the starting plan are precomputed in `src/data/routes.json`, so the map is instant and the free
+servers are only asked when a day is edited. Fetched routes are remembered in the browser.
+
+## Commands
+
+| Command | |
+| --- | --- |
+| `npm run dev` | development server with hot reload |
+| `npm test` | unit tests (planner: add, remove, skip, move, insert and delete days; dates, trip length and booking nights; riding limit and splitting long days; main and side quests and map categories; camping kit; travel info texts; packing progress; leaderboard; money and settle-up; votes; routing helpers; links; GPX; Scotland-only search; loading old saves) |
+| `npm run build` | production build into `dist/` (static files, works on GitHub Pages) |
+| `npm run preview` | serve the production build locally |
+| `npm run routes` | recompute `src/data/routes.json` after changing the starting plan in `src/data/seed.ts` |
+
+## Project layout
+
+```
+src/
+  data/seed.ts        starting plan: days, stops, quests, polls, bookings (EN + DE)
+  data/extras.ts      more place ideas, challenges, packing list
+  data/facts.ts       useful and fun facts
+  data/travel.ts      travel info for German citizens (checked December 2026)
+  data/routes.json    precomputed routes for the starting plan
+  lib/plan.ts         plan logic: dates and trip length, return options, places (planned / idea / skipped), planner changes, booking nights, packing, leaderboard, readiness
+  lib/money.ts        balances and settle-up
+  lib/routing.ts      Valhalla / OSRM routing, polyline decoding, simplification
+  lib/useRoutes.ts    route cache for the map
+  lib/links.ts        Google Maps links and GPX export
+  lib/wiki.ts         Wikipedia photos and sights search, with a browser cache
+  lib/mapFilter.ts    what the map shows (saved per browser)
+  components/         start page, guide, day strip, day panel, overview, map, places, challenges, polls, wallet, packing, crew
+  i18n.ts             all interface text in English and German
+  store.tsx           the trip as one JSON document, saved in the browser
+```
+
+## Next step: one shared plan for the whole crew
+
+Right now each browser has its own copy. The plan for the online version: the code on GitHub, the site and one small
+database per trip on Cloudflare's free plan (alternative: GitHub Pages + Supabase), opened with a secret trip link,
+so friends need no account. All changes already go through one `update()` function in `src/store.tsx`, which is where
+the sync plugs in.
+
+## License
+
+MIT. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).

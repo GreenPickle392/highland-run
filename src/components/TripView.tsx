@@ -1,0 +1,242 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { Day, QuestTag, Variant } from '../types';
+import { addIdea, addPlaceToDay, isOverLimit, mapCategory, planDays, planQuest, restoreQuest, setQuestKind, skipQuest, type MapCategory } from '../lib/plan';
+import { DEFAULT_FILTER, useMapFilter } from '../lib/mapFilter';
+import { useDayRoutes } from '../lib/useRoutes';
+import { fmtDuration, fmtKm } from '../i18n';
+import { useStore } from '../store';
+import { DayPanel } from './DayPanel';
+import { Icon } from './Icons';
+import { MapView, type Padding } from './MapView';
+import { DayStrip } from './Timeline';
+import { Itinerary } from './Itinerary';
+import type { Tab } from './StartView';
+
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+
+export function useIsMobile() {
+  const q = '(max-width: 899px)';
+  const [m, setM] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(q);
+    const on = () => setM(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return m;
+}
+
+interface Props {
+  variant: Variant;
+  onVariant: (v: Variant) => void;
+  selectedDayId: string;
+  onSelectDay: (id: string) => void;
+  onGo: (tab: Tab) => void;
+}
+
+type Mode = 'day' | 'list';
+const MODE_KEY = 'highland-run.route-mode';
+
+/** The route planner: days and their stops on the left, the map on the right. */
+export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo }: Props) {
+  const { trip, update, me, t, tx, lang } = useStore();
+  const mobile = useIsMobile();
+  const days = useMemo(() => planDays(trip, variant), [trip, variant]);
+  const routes = useDayRoutes(trip.days);
+  const [overviewTick, setOverviewTick] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [mode, setModeState] = useState<Mode>(() => (sessionStorage.getItem(MODE_KEY) === 'list' ? 'list' : 'day'));
+  const setMode = (m: Mode) => {
+    sessionStorage.setItem(MODE_KEY, m);
+    setModeState(m);
+  };
+
+  const idx = Math.max(0, days.findIndex((d) => d.id === selectedDayId));
+  const day: Day | undefined = days[idx];
+  const chapter = trip.chapters.find((c) => c.id === day?.chapterId);
+  const chapterNum = ROMAN[trip.chapters.findIndex((c) => c.id === day?.chapterId)] ?? '';
+
+  const [filter, setFilter] = useMapFilter();
+  // Open on laptops, folded on phones (it would cover most of the map).
+  const [filterOpen, setFilterOpen] = useState(() => window.matchMedia('(min-width: 900px)').matches);
+  const planDayIds = useMemo(() => new Set(days.map((d) => d.id)), [days]);
+  const counts = useMemo(() => {
+    const c: Record<MapCategory, number> = { main: 0, side: 0, idea: 0, skipped: 0 };
+    for (const q of trip.quests) {
+      if (filter.tag !== 'all' && q.tag !== filter.tag) continue;
+      const cat = mapCategory(trip, q, planDayIds);
+      if (cat) c[cat]++;
+    }
+    return c;
+  }, [trip, planDayIds, filter.tag]);
+  const placedChallenges = trip.challenges.filter((c) => c.lat !== undefined).length;
+  const filtered = JSON.stringify(filter) !== JSON.stringify(DEFAULT_FILTER);
+
+  const over = useMemo(() => new Set(trip.days.filter((d) => !d.noRiding && !routes[d.id]?.pending && isOverLimit(trip, routes[d.id]?.km)).map((d) => d.id)), [trip, routes]);
+
+  const totals = useMemo(() => {
+    let km = 0;
+    let min = 0;
+    for (const d of days) {
+      const r = routes[d.id];
+      if (r) {
+        km += r.km;
+        min += r.min;
+      }
+    }
+    return { km, min };
+  }, [days, routes]);
+
+  const padding: Padding = mobile ? { top: 50, bottom: 30, left: 24, right: 50 } : { top: 70, bottom: 60, left: 50, right: 70 };
+
+  const selectDay = (d: Day) => {
+    if (d.variant && d.variant !== variant) onVariant(d.variant);
+    onSelectDay(d.id);
+  };
+
+  const modeSwitch = (
+    <div className="seg mode-switch" role="group" aria-label={t('itin.mode')}>
+      <button type="button" className={mode === 'day' ? 'on' : ''} aria-pressed={mode === 'day'} onClick={() => setMode('day')} title={t('itin.byDay')}>
+        <Icon name="map" size={15} /> <span>{t('itin.byDay')}</span>
+      </button>
+      <button type="button" className={mode === 'list' ? 'on' : ''} aria-pressed={mode === 'list'} onClick={() => setMode('list')} title={t('itin.overview')}>
+        <Icon name="list" size={15} /> <span>{t('itin.overview')}</span>
+      </button>
+    </div>
+  );
+
+  if (mode === 'list')
+    return (
+      <div className="route-view route-list">
+        <DayStrip
+          trip={trip}
+          variant={variant}
+          selectedDayId={day?.id ?? null}
+          onSelect={(d) => {
+            selectDay(d);
+            setMode('day');
+          }}
+          onVariant={onVariant}
+          lead={modeSwitch}
+          over={over}
+        />
+        <Itinerary
+          variant={variant}
+          onOpenDay={(id) => {
+            onSelectDay(id);
+            setMode('day');
+          }}
+        />
+      </div>
+    );
+
+  return (
+    <div className="route-view">
+      <DayStrip trip={trip} variant={variant} selectedDayId={day?.id ?? null} onSelect={selectDay} onVariant={onVariant} lead={modeSwitch} over={over} />
+      <aside className="planner">
+        {day && (
+          <DayPanel
+            key={day.id}
+            day={day}
+            num={idx + 1}
+            route={routes[day.id]}
+            chapter={chapter}
+            chapterNum={chapterNum}
+            onPrev={idx > 0 ? () => onSelectDay(days[idx - 1].id) : undefined}
+            onNext={idx < days.length - 1 ? () => onSelectDay(days[idx + 1].id) : undefined}
+            onSelectDay={onSelectDay}
+            onGo={onGo}
+          />
+        )}
+      </aside>
+
+      <div className="route-map">
+        <MapView
+          days={days}
+          routes={routes}
+          chapters={trip.chapters}
+          crossings={trip.crossings}
+          quests={trip.quests}
+          riderCount={trip.riders.length}
+          selectedDayId={day?.id ?? null}
+          selectedDayNum={idx + 1}
+          onSelectDay={onSelectDay}
+          overviewTick={overviewTick}
+          padding={padding}
+          playing={playing}
+          onPlayDay={onSelectDay}
+          onPlayEnd={() => setPlaying(false)}
+          onQuestAction={(qid, action) => {
+            const q = trip.quests.find((x) => x.id === qid);
+            if (!q || !day) return;
+            const name = tx(q.name);
+            if (action === 'plan') update((d) => planQuest(d, qid, day.id), t('undo.added', { name }));
+            else if (action === 'skip') update((d) => skipQuest(d, qid), t('undo.skipped', { name }));
+            else if (action === 'restore') update((d) => restoreQuest(d, qid));
+            else update((d) => setQuestKind(d, qid, action), t(action === 'main' ? 'undo.toMain' : 'undo.toSide', { name }));
+          }}
+          filter={filter}
+          challenges={trip.challenges}
+          onOpenChallenges={() => onGo('challenges')}
+          onAddPoint={(p, where) => {
+            if (!day) return;
+            if (where === 'day') update((d) => void addPlaceToDay(d, day.id, { name: p.name, lat: p.lat, lon: p.lon, kind: 'sight' }), t('undo.added', { name: p.name }));
+            else update((d) => void addIdea(d, { ...p, dayId: day.id }, me), t('undo.idea', { name: p.name }));
+          }}
+        />
+        <div className="map-summary">
+          <span className="chip chip-dark">
+            {t('plan')} {variant}
+          </span>
+          <span>
+            {t('summary.days', { n: days.length })} · {fmtKm(totals.km, lang, true)} · {t('summary.riding', { time: fmtDuration(totals.min, lang, 'hours') })}
+          </span>
+        </div>
+        <div className="map-tools">
+          <button type="button" className="btn btn-map" onClick={() => setOverviewTick((x) => x + 1)} title={t('map.whole')}>
+            <Icon name="fit" /> <span>{t('map.whole')}</span>
+          </button>
+          <button type="button" className={'btn btn-map' + (playing ? ' btn-on' : '')} onClick={() => setPlaying((p) => !p)} title={playing ? t('map.stop') : t('map.play')}>
+            <Icon name={playing ? 'pause' : 'play'} /> <span>{playing ? t('map.stop') : t('map.play')}</span>
+          </button>
+          <button type="button" className={'btn btn-map btn-filter' + (filterOpen ? ' btn-on' : '') + (filtered ? ' filtered' : '')} onClick={() => setFilterOpen((o) => !o)} aria-expanded={filterOpen} title={t('mapf.title')}>
+            <Icon name="filter" /> <span>{t('mapf.button')}</span>
+          </button>
+        </div>
+        <div className={'map-filter' + (filterOpen ? ' open' : '')} role="group" aria-label={t('mapf.title')}>
+          <div className="mapf-row">
+            {(['main', 'side', 'idea', 'skipped'] as MapCategory[]).map((c) => (
+              <button key={c} type="button" className={'mapf-chip' + (filter[c] ? ' on' : '')} aria-pressed={filter[c]} onClick={() => setFilter({ ...filter, [c]: !filter[c] })}>
+                <span className={'qpin qpin-mini qpin-' + (c === 'side' ? 'planned' : c)} /> {t(('mapf.' + c) as 'mapf.main')} <span className="mapf-count">{counts[c]}</span>
+              </button>
+            ))}
+            <button type="button" className={'mapf-chip' + (filter.challenges ? ' on' : '')} aria-pressed={filter.challenges} onClick={() => setFilter({ ...filter, challenges: !filter.challenges })}>
+              <span className="cpin cpin-mini" /> {t('mapf.challenges')} <span className="mapf-count">{placedChallenges}</span>
+            </button>
+            <button type="button" className={'mapf-chip' + (filter.routes ? ' on' : '')} aria-pressed={filter.routes} onClick={() => setFilter({ ...filter, routes: !filter.routes })}>
+              <span className="legend-route" /> {t('mapf.routes')}
+            </button>
+          </div>
+          <div className="mapf-row">
+            <select className="mapf-tag" value={filter.tag} onChange={(e) => setFilter({ ...filter, tag: e.target.value as QuestTag | 'all' })} aria-label={t('mapf.tag.all')}>
+              {(['all', 'culture', 'nature', 'ride', 'fun', 'food'] as const).map((x) => (
+                <option key={x} value={x}>
+                  {t(('mapf.tag.' + x) as 'mapf.tag.all')}
+                </option>
+              ))}
+            </select>
+            {filtered && (
+              <button type="button" className="link-btn small" onClick={() => setFilter(DEFAULT_FILTER)}>
+                {t('mapf.reset')}
+              </button>
+            )}
+            <span className="legend-item">
+              <span className="legend-ferry" /> {t('ferry')}
+            </span>
+            <span className="legend-hint">{t('map.clickHint')}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
