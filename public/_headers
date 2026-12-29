@@ -1,0 +1,6 @@
+# Security headers for the site's files on Cloudflare (the API sets its own).
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()

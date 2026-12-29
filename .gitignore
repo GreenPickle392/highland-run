@@ -7,3 +7,7 @@ dist
 
 # screenshots from testing, not part of the site
 Screenshot*.png
+
+# Cloudflare: local secrets for wrangler dev, and its local state
+.dev.vars
+.wrangler

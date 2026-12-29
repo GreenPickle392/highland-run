@@ -21,6 +21,7 @@ import {
 import { useDayRoutes } from '../lib/useRoutes';
 import { FACTS } from '../data/facts';
 import { TravelInfo } from './TravelInfo';
+import { ShareNudge } from './Share';
 import { fmtDate, fmtDuration, fmtKm } from '../i18n';
 import { useStore } from '../store';
 import { Icon, Nessie, type IconName } from './Icons';
@@ -36,9 +37,11 @@ interface Props {
   onVariant: (v: Variant) => void;
   onGo: (tab: Tab) => void;
   onHelp: () => void;
+  /** Opens the sharing section (Crew page) */
+  onShare: () => void;
 }
 
-export function StartView({ variant, onVariant, onGo, onHelp }: Props) {
+export function StartView({ variant, onVariant, onGo, onHelp, onShare }: Props) {
   const { trip, update, me, t, tx, lang, rn } = useStore();
   const [addingPoll, setAddingPoll] = useState(false);
   const days = useMemo(() => planDays(trip, variant), [trip, variant]);
@@ -130,6 +133,7 @@ export function StartView({ variant, onVariant, onGo, onHelp }: Props) {
 
   return (
     <div className="page start">
+      <ShareNudge onGo={onShare} />
       <section className="hero card">
         <div className="hero-main">
           <div className="kicker">{meRider ? t('start.hello', { name: rn(meRider) }) : t('start.helloAll')}</div>

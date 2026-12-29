@@ -5,6 +5,7 @@ import { uid } from '../lib/plan';
 import { download } from '../lib/links';
 import { migrate, useStore } from '../store';
 import { FlagDE, FlagUK, Icon, Nessie } from './Icons';
+import { ShareCard } from './Share';
 import { KmLimitField, RiderToken } from './ui';
 
 function nextColor(riders: Rider[]): string {
@@ -20,7 +21,7 @@ function riderInUse(trip: Trip, id: string): boolean {
 }
 
 export function CrewView() {
-  const { trip, update, replace, me, setMe, t } = useStore();
+  const { trip, update, replace, me, setMe, t, sync } = useStore();
   const fileRef = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState('');
   const [colorFor, setColorFor] = useState<string | null>(null);
@@ -43,8 +44,8 @@ export function CrewView() {
     try {
       const parsed = migrate(JSON.parse(await f.text()));
       if (!parsed) throw new Error('not a trip');
-      if (!confirm(t('data.importConfirm'))) return;
-      replace(parsed);
+      if (!confirm(t(sync.mode === 'shared' ? 'data.importConfirmShared' : 'data.importConfirm'))) return;
+      replace(parsed, t('data.importLabel'));
       setMsg(t('data.imported'));
     } catch {
       setMsg(t('data.importFailed'));
@@ -59,6 +60,8 @@ export function CrewView() {
           <p className="muted">{t('crew.intro', { n: trip.riders.length })}</p>
         </div>
       </header>
+
+      <ShareCard />
 
       <section className="card pad-l">
         <div className="section-head">
@@ -155,7 +158,7 @@ export function CrewView() {
           <h2 className="card-title">
             <Icon name="lock" /> {t('data.title')}
           </h2>
-          <p className="small">{t('data.local')}</p>
+          <p className="small">{t(sync.mode === 'shared' ? 'data.shared' : 'data.local')}</p>
           <div className="btn-col">
             <button type="button" className="btn" onClick={() => download(`highland-run-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(trip, null, 2), 'application/json')}>
               <Icon name="download" /> {t('data.export')}
@@ -168,8 +171,8 @@ export function CrewView() {
               type="button"
               className="btn danger-btn"
               onClick={() => {
-                if (!confirm(t('data.resetConfirm'))) return;
-                replace(createSeed());
+                if (!confirm(t(sync.mode === 'shared' ? 'data.resetConfirmShared' : 'data.resetConfirm'))) return;
+                replace(createSeed(), t('data.resetLabel'));
                 setMe(null);
               }}
             >
@@ -177,10 +180,6 @@ export function CrewView() {
             </button>
           </div>
           {msg && <p className="small">{msg}</p>}
-          <div className="tip">
-            <Icon name="share" size={18} />
-            <span>{t('data.shareSoon')}</span>
-          </div>
         </section>
       </div>
     </div>

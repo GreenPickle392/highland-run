@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The site and its small API on Cloudflare's free plan: https://developers.cloudflare.com/workers/
+  "name": "highland-run",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  // The built site (npm run build). Only /api/* reaches the Worker; everything else is a plain file.
+  "assets": {
+    "directory": "./dist",
+    "run_worker_first": ["/api/*"]
+  },
+  // One Durable Object per trip, with its own SQLite storage (the only kind on the free plan).
+  "durable_objects": {
+    "bindings": [{ "name": "TRIPS", "class_name": "TripRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TripRoom"] }],
+  "workers_dev": true,
+  "preview_urls": false
+}

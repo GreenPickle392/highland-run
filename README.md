@@ -5,7 +5,8 @@ route map, day-by-day plan, places with photos, challenges, crew votes, bookings
 English and German, switch with the flags at the top.
 
 No Google Cloud account and no API keys: the map, routing and place search use free OpenStreetMap services,
-photos and the sights search come from Wikipedia.
+photos and the sights search come from Wikipedia. The whole crew plans in one shared plan, opened with a secret link
+(no accounts), hosted on Cloudflare's free plan.
 
 ## Run it locally
 
@@ -23,8 +24,10 @@ The site opens at http://localhost:5173.
 - On first visit you pick your helmet (rider), then a short "How it works" guide opens. You can open it again
   any time with the **?** at the top. Switch rider with the helmet at the top right, for example to vote as somebody else.
 - Two browser windows on the same computer stay in sync, so you can be Rider 1 in one and Rider 2 in the other.
-- Everything is saved in this browser only (localStorage). Under **Crew** (in the helmet menu at the top right) you can
-  download a backup, load it again, or start over with the original plan.
+- Without a trip link, everything is saved in this browser only (localStorage). Under **Crew** (in the helmet menu at
+  the top right) you can download a backup, load it again, or start over with the original plan.
+- To try the shared plan locally, run the Worker next to the dev server: `npm run build` once, then `npm run dev:api`
+  in a second terminal (it reads the creation code from `.dev.vars`, e.g. `CREATE_CODE=dev-code`).
 
 ## What it does
 
@@ -36,7 +39,7 @@ The site opens at http://localhost:5173.
 | **Challenges** | Sporty, funny, tasty and riding challenges with points (Ben Nevis, two Munros in Glen Coe, The Cobbler, Arthur's Seat at sunrise, a dip in the Fairy Pools, haggis, Bealach na Bà without putting a foot down …). Say "I'm in", tick "Done", and the leaderboard adds up the points. Add your own. |
 | **Wallet** | Bookings as tickets (to book, deposit, booked, optional) with prices or estimates. Each booking belongs to a day, so its date and nights follow the plan when dates change. An expense log in £ or €, who is up or down, and the fewest payments to settle up. |
 | **Packing** | A checklist for everyone (papers, bike, riding gear, weather, tech, ferry night, health): each rider ticks their own items or marks one "not for me". Group kit (tools, first aid kit, tyre repair …) is needed once: pick who brings it. A camping section appears once campsites lead the vote on where we sleep. Progress for you and the crew, and the rules worth knowing before you go, with a link to the travel info. |
-| **Crew** (helmet menu) | Riders (any number, starts with 8), names and helmet colours, trip settings (name, decision deadline, exchange rate), backup and reset. Backups from the first version still load. |
+| **Crew** (helmet menu) | **Shared plan**: put the plan online (with the creation code), copy or send the secret link, see the version history and restore any version, make a new link if the old one leaked, or go back to this browser's own plan. Riders (any number, starts with 8), names and helmet colours, trip settings (name, decision deadline, exchange rate), backup and reset. Backups from the first version still load. |
 
 ## Free services used
 
@@ -48,6 +51,7 @@ The site opens at http://localhost:5173.
 | Photos, sights search | [Wikipedia](https://www.wikipedia.org) API | no key; photos are from Wikimedia Commons, the "Wikimedia" label links to each photo's author and licence. Looked-up photos are remembered in the browser for two weeks |
 | Navigation | Google Maps links ([Maps URLs](https://developers.google.com/maps/documentation/urls/get-started)) | plain links, no account or key |
 | Fonts | Rubik, Alfa Slab One | bundled with the site, no Google Fonts requests |
+| Hosting, shared plan | [Cloudflare Workers](https://developers.cloudflare.com/workers/) and [Durable Objects](https://developers.cloudflare.com/durable-objects/) | free plan; one small SQLite database per trip |
 
 The routes of the starting plan are precomputed in `src/data/routes.json`, so the map is instant and the free
 servers are only asked when a day is edited. Fetched routes are remembered in the browser.
@@ -57,10 +61,12 @@ servers are only asked when a day is edited. Fetched routes are remembered in th
 | Command | |
 | --- | --- |
 | `npm run dev` | development server with hot reload |
-| `npm test` | unit tests (planner: add, remove, skip, move, insert and delete days; dates, trip length and booking nights; riding limit and splitting long days; main and side quests and map categories; camping kit; travel info texts; packing progress; leaderboard; money and settle-up; votes; routing helpers; links; GPX; Scotland-only search; loading old saves) |
+| `npm test` | unit tests (planner: add, remove, skip, move, insert and delete days; dates, trip length and booking nights; riding limit and splitting long days; main and side quests and map categories; camping kit; travel info texts; the sync engine: batching, two riders saving at once, live updates during a save, offline, dead links; packing progress; leaderboard; money and settle-up; votes; routing helpers; links; GPX; Scotland-only search; loading old saves) |
 | `npm run build` | production build into `dist/` (static files, works on GitHub Pages) |
 | `npm run preview` | serve the production build locally |
 | `npm run routes` | recompute `src/data/routes.json` after changing the starting plan in `src/data/seed.ts` |
+| `npm run dev:api` | the Worker and its trip storage on http://localhost:8787 (the dev server sends `/api` there) |
+| `npm run deploy` | build and publish to Cloudflare (`npx wrangler login` first) |
 
 ## Project layout
 
@@ -80,15 +86,37 @@ src/
   lib/mapFilter.ts    what the map shows (saved per browser)
   components/         start page, guide, day strip, day panel, overview, map, places, challenges, polls, wallet, packing, crew
   i18n.ts             all interface text in English and German
-  store.tsx           the trip as one JSON document, saved in the browser
+  lib/sync.ts         shared plan: trip links, the sync engine, live updates
+  store.tsx           the trip as one JSON document: in this browser, or shared through lib/sync.ts
+worker/index.ts       Cloudflare Worker: the API and one Durable Object per trip
+wrangler.jsonc        Cloudflare settings
+public/_headers       security headers for the site's files
 ```
 
-## Next step: one shared plan for the whole crew
+## The shared plan
 
-Right now each browser has its own copy. The plan for the online version: the code on GitHub, the site and one small
-database per trip on Cloudflare's free plan (alternative: GitHub Pages + Supabase), opened with a secret trip link,
-so friends need no account. All changes already go through one `update()` function in `src/store.tsx`, which is where
-the sync plugs in.
+- **Link instead of accounts.** A trip is opened with a link like `https://…/#trip=<id>.<secret>`. The part after `#`
+  never reaches a server when someone opens the link; the site removes it from the address bar and remembers the trip
+  on that device. Whoever has the link can see and change the plan. **Make a new link** (Crew page) locks out the old one.
+- **One Durable Object per trip** stores the plan as JSON in its own SQLite database, plus every saved version
+  (the last 100 in full, older ones one per day) and only a hash of the secret.
+- **No lost changes.** Every change is a small function on the plan. The site applies it at once, sends changes in
+  batches, and if someone else saved in between (the server answers 409), applies them again on top of the newer
+  plan. Everyone with the plan open gets changes live over a WebSocket. Offline, changes wait on the device and go out
+  when the connection is back.
+- **Creating trips needs a code** (the Worker secret `CREATE_CODE`), so strangers cannot fill the free plan.
+  Set it with `npx wrangler secret put CREATE_CODE`.
+- **Free plan:** 100,000 requests a day and 5 GB of Durable Object storage; a planned trip is about 70 KB.
+
+### Publish it yourself
+
+```bash
+npx wrangler login --scopes account:read workers_scripts:write   # only what the deploy needs
+npm run deploy
+npx wrangler secret put CREATE_CODE                               # pick a code for creating trips
+```
+
+Then open the site, go to **Crew → Shared plan**, enter the code and send the link to the crew.
 
 ## License
 
