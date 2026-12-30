@@ -45,7 +45,6 @@ export interface Day {
   /** Days without a variant happen in every plan; A/B days belong to one return option. */
   variant?: Variant;
   title: Text;
-  sleep?: Text;
   tip?: Text;
   /** Bikes rest: stops are shown, but no road route is drawn. */
   noRiding?: boolean;
@@ -108,8 +107,8 @@ export interface Booking {
   /** Extra timing text, e.g. the sailing time. The date itself comes from dayIds. */
   when?: Text;
   /**
-   * The day(s) this booking is for: the date follows the plan. For a bed it is the first night; the number of nights
-   * is counted from the days that sleep at the same place. One id per way home when they differ.
+   * The day(s) this booking is for: the date follows the plan. For a bed (a stay) every night it covers: the night
+   * after each of these days is spent there. For the rest the day it happens on, one id per way home when they differ.
    */
   dayIds?: string[];
   status: BookingStatus;
@@ -120,6 +119,26 @@ export interface Booking {
   ref?: string;
   note?: Text;
   link?: string;
+  /** Stays: the rider who booked it */
+  bookedBy?: string;
+  /** Stays: where it is (directions, and where new days there start and end) */
+  lat?: number;
+  lon?: number;
+  /** Stays: places the crew is choosing between, with votes */
+  options?: StayOption[];
+}
+
+/** A place the crew could stay at, before one is booked. */
+export interface StayOption {
+  id: string;
+  name: string;
+  link?: string;
+  /** For the whole group and all nights */
+  price?: number;
+  currency: Currency;
+  note?: string;
+  /** Rider ids */
+  votes: string[];
 }
 
 export type ExpenseCategory = 'ferry' | 'bed' | 'fuel' | 'food' | 'tickets' | 'other' | 'transfer';
@@ -180,7 +199,7 @@ export interface Challenge {
 }
 
 export interface Trip {
-  version: 5;
+  version: 6;
   title: string;
   /** ISO date of day 1 (the ferry out) */
   startDate: string;

@@ -120,6 +120,8 @@ export interface SyncEvent {
   remote?: boolean;
   /** Own changes that could not be applied on top of someone else's (e.g. an undo). */
   dropped?: number;
+  /** The server has the plan in a newer format than this page knows: reload. Nothing is sent any more. */
+  newer?: boolean;
 }
 
 function run(doc: Trip, op: Op): Trip {
@@ -191,7 +193,7 @@ export class SyncEngine {
   receive(rev: number, raw: unknown) {
     if (this.stopped || rev <= this.rev) return;
     const trip = this.parse(raw);
-    if (!trip) return;
+    if (!trip) return this.emit({ newer: true });
     if (this.inflight) {
       // Wait for our own save to come back: it tells whether this already contains our change.
       if (!this.queued || rev > this.queued.rev) this.queued = { rev, trip };
@@ -250,7 +252,10 @@ export class SyncEngine {
         // Someone saved first: apply ours again on top of theirs and try once more.
         this.pending = [...ops, ...this.pending];
         const theirs = this.parse(r.trip);
-        if (!theirs) throw new HttpError(500, 'bad plan from server');
+        if (!theirs) {
+          this.stop();
+          return this.emit({ newer: true });
+        }
         this.rebase(r.rev, theirs);
       }
       const q = this.queued;

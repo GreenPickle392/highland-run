@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Challenge, Lang, PackItem, Rider, Text, Trip } from './types';
-import { createSeed } from './data/seed';
+import { createSeed, seedDaysV5 } from './data/seed';
+import { toV6, type TripV5 } from './lib/stays';
 import { MORE_IDEA_IDS, SEED_WIKI, V3_CHALLENGE_COUNT, V3_PACK_COUNT, V4_NOTE_UPDATES } from './data/extras';
 import { makeT, riderName, tx as txRaw, type TFn } from './i18n';
 import { HttpError, LiveSocket, SyncEngine, api, formatKey, keyFromHash, parseKey, tripLink, type HistoryEntry, type SyncEvent, type SyncStatus, type TripKey } from './lib/sync';
@@ -68,15 +69,15 @@ function looksLikeTrip(x: unknown): boolean {
 
 export function isTrip(x: unknown): x is Trip {
   const t = x as Trip;
-  return looksLikeTrip(x) && t.version === 5 && typeof t.startDate === 'string' && Array.isArray(t.packing) && Array.isArray(t.challenges);
+  return looksLikeTrip(x) && t.version === 6 && typeof t.startDate === 'string' && Array.isArray(t.packing) && Array.isArray(t.challenges);
 }
 
-type TripV2 = Omit<Trip, 'version' | 'packing' | 'challenges'> & { version: 2; packing?: PackItem[]; challenges?: Challenge[] };
-type TripV3 = Omit<Trip, 'version'> & { version: 3 };
-type TripV4 = Omit<Trip, 'version'> & { version: 4 };
+type TripV2 = Omit<TripV5, 'version' | 'packing' | 'challenges'> & { version: 2; packing?: PackItem[]; challenges?: Challenge[] };
+type TripV3 = Omit<TripV5, 'version'> & { version: 3 };
+type TripV4 = Omit<TripV5, 'version'> & { version: 4 };
 
 /** Version 1 stored a date per day: the order of the days now comes from those dates, and day 1 becomes startDate. */
-function v1to2(old: Omit<TripV2, 'version' | 'days' | 'startDate'> & { version: 1; days: (Trip['days'][number] & { date?: string })[] }): TripV2 {
+function v1to2(old: Omit<TripV2, 'version' | 'days' | 'startDate'> & { version: 1; days: (TripV5['days'][number] & { date?: string })[] }): TripV2 {
   const sorted = [...old.days].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.id.localeCompare(b.id));
   const startDate = sorted.find((d) => !d.variant)?.date ?? '2027-08-14';
   const shared = sorted.filter((d) => !d.variant);
@@ -85,7 +86,7 @@ function v1to2(old: Omit<TripV2, 'version' | 'days' | 'startDate'> & { version: 
   const seed = createSeed();
   const known = new Set(old.quests.map((q) => q.id));
   const quests = [...old.quests, ...seed.quests.filter((q) => !known.has(q.id) && !MORE_IDEA_IDS.includes(q.id))];
-  return { ...old, version: 2, startDate, days, quests };
+  return { ...old, version: 2, startDate, days, quests } as TripV2;
 }
 
 // Texts of the version 2 plan that still had fixed dates in them. Only these are replaced; anything the crew wrote stays.
@@ -153,7 +154,7 @@ function v3to4(old: TripV3): TripV4 {
 }
 
 /** Version 5 corrects two packing notes (ETA price, green card), unless someone edited them. */
-function v4to5(old: TripV4): Trip {
+function v4to5(old: TripV4): TripV5 {
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const packing = old.packing.map((p) => {
     const u = V4_NOTE_UPDATES.find((x) => x.id === p.id && same(x.old, p.note));
@@ -170,7 +171,8 @@ export function migrate(x: unknown): Trip | null {
   if (t.version === 1) t = v1to2(t as never);
   if (t.version === 2) t = v2to3(t as TripV2);
   if (t.version === 3) t = v3to4(t as TripV3);
-  if (t.version === 4) return v4to5(t as TripV4);
+  if (t.version === 4) t = v4to5(t as TripV4);
+  if (t.version === 5) return toV6(t as TripV5, seedDaysV5);
   return null;
 }
 
@@ -310,6 +312,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     const onEvent = (e: SyncEvent) => {
       if (cancelled || !engine) return;
+      if (e.newer) {
+        engine.stop();
+        setState('newer');
+        return;
+      }
       tripRef.current = e.trip;
       setTrip(e.trip);
       setState(e.status);

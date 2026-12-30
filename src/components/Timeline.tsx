@@ -1,11 +1,11 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Day, Trip, Variant } from '../types';
 import { dayDates, endDate, sharedDays, variantDays, variantPoll } from '../lib/plan';
 import { fmtDate } from '../i18n';
 import { useStore } from '../store';
 import { Icon } from './Icons';
-
-const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+import { AddChapter, ChapterEditor, roman } from './Chapters';
+import type { Tab } from './StartView';
 
 interface Props {
   trip: Trip;
@@ -17,11 +17,16 @@ interface Props {
   lead?: ReactNode;
   /** Days riding more than the crew's limit */
   over?: Set<string>;
+  onGo?: (tab: Tab) => void;
+  /** Selects a day by id (a new chapter's first day) */
+  onSelectId?: (id: string) => void;
 }
 
 /** Compact strip of all days of the plan; the way-home switch decides which last days are shown. */
-export function DayStrip({ trip, variant, selectedDayId, onSelect, onVariant, lead, over }: Props) {
+export function DayStrip({ trip, variant, selectedDayId, onSelect, onVariant, lead, over, onGo, onSelectId }: Props) {
   const { t, tx, lang } = useStore();
+  const [editing, setEditing] = useState<{ id: string; el: HTMLElement } | null>(null);
+  const [adding, setAdding] = useState<HTMLElement | null>(null);
   const shared = sharedDays(trip);
   const tail = variantDays(trip, variant);
   const dates = dayDates(trip);
@@ -44,6 +49,7 @@ export function DayStrip({ trip, variant, selectedDayId, onSelect, onVariant, le
         className={'strip-day' + (on ? ' on' : '') + (d.noRiding ? ' rest' : '') + (tooLong ? ' over' : '')}
         style={{ '--c': ch?.color ?? '#14213D' } as CSSProperties}
         onClick={() => onSelect(d)}
+        data-day={d.id}
         aria-pressed={on}
         aria-label={`${t('day')} ${num}, ${fmtDate(dates[d.id], lang, 'long')}: ${tx(d.title)}`}
         title={`${t('day')} ${num}: ${tx(d.title)}${tooLong ? ' · ' + t('limit.stripTitle') : ''}`}
@@ -75,12 +81,22 @@ export function DayStrip({ trip, variant, selectedDayId, onSelect, onVariant, le
     return out.map((g, gi) => {
       const ci = trip.chapters.findIndex((c) => c.id === g.chapterId);
       const ch = trip.chapters[ci];
-      const label = ch ? `${ROMAN[ci] ?? ci + 1} · ${tx(ch.name)}` : '';
+      const label = ch ? `${roman(ci)} · ${tx(ch.name)}` : '';
       return (
         <div key={g.chapterId + gi + offset} className="strip-chapter" style={{ '--c': ch?.color ?? '#14213D' } as CSSProperties}>
-          <span className="strip-ch-label" title={label}>
+          <button
+            type="button"
+            className={'strip-ch-label' + (editing?.id === g.chapterId ? ' on' : '')}
+            title={`${label} · ${t('chapter.editHint')}`}
+            aria-haspopup="dialog"
+            aria-expanded={editing?.id === g.chapterId}
+            onClick={(e) => {
+              const el = e.currentTarget;
+              setEditing((x) => (x?.id === g.chapterId ? null : { id: g.chapterId, el }));
+            }}
+          >
             {label}
-          </span>
+          </button>
           <div className="strip-days">{g.items.map(({ d, num }) => chip(d, num))}</div>
         </div>
       );
@@ -104,7 +120,19 @@ export function DayStrip({ trip, variant, selectedDayId, onSelect, onVariant, le
           </span>
         </div>
         {groups(tail, shared.length)}
+        <button type="button" className={'strip-add' + (adding ? ' on' : '')} onClick={(e) => setAdding(adding ? null : e.currentTarget)} aria-haspopup="dialog" aria-expanded={!!adding} title={t('chapter.addHint')}>
+          <Icon name="plus" size={14} stroke={2.6} /> <span>{t('chapter.short')}</span>
+        </button>
       </div>
+      {editing && <ChapterEditor key={editing.id} chapterId={editing.id} anchor={editing.el} onClose={() => setEditing(null)} onGo={onGo} />}
+      {adding && (
+        <AddChapter
+          anchor={adding}
+          onClose={() => setAdding(null)}
+          defaultAfter={trip.days.find((d) => d.id === selectedDayId)?.chapterId}
+          onAdded={(id) => onSelectId?.(id)}
+        />
+      )}
     </nav>
   );
 }

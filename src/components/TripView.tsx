@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Day, QuestTag, Variant } from '../types';
-import { addIdea, addPlaceToDay, isOverLimit, mapCategory, planDays, planQuest, restoreQuest, setQuestKind, skipQuest, type MapCategory } from '../lib/plan';
+import { addIdea, addPlaceToDay, isOverLimit, mapCategory, planDays, planQuest, removeStop, restoreQuest, setQuestKind, skipQuest, type MapCategory } from '../lib/plan';
 import { DEFAULT_FILTER, useMapFilter } from '../lib/mapFilter';
 import { useDayRoutes } from '../lib/useRoutes';
 import { fmtDuration, fmtKm } from '../i18n';
@@ -10,9 +10,10 @@ import { Icon } from './Icons';
 import { MapView, type Padding } from './MapView';
 import { DayStrip } from './Timeline';
 import { Itinerary } from './Itinerary';
+import { Board } from './Board';
+import { roman } from './Chapters';
 import type { Tab } from './StartView';
 
-const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
 export function useIsMobile() {
   const q = '(max-width: 899px)';
@@ -54,7 +55,7 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
   const idx = Math.max(0, days.findIndex((d) => d.id === selectedDayId));
   const day: Day | undefined = days[idx];
   const chapter = trip.chapters.find((c) => c.id === day?.chapterId);
-  const chapterNum = ROMAN[trip.chapters.findIndex((c) => c.id === day?.chapterId)] ?? '';
+  const chapterNum = roman(trip.chapters.findIndex((c) => c.id === day?.chapterId));
 
   const [filter, setFilter] = useMapFilter();
   // Open on laptops, folded on phones (it would cover most of the map).
@@ -105,6 +106,11 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
     </div>
   );
 
+  const openDay = (id: string) => {
+    onSelectDay(id);
+    setMode('day');
+  };
+
   if (mode === 'list')
     return (
       <div className="route-view route-list">
@@ -119,20 +125,19 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
           onVariant={onVariant}
           lead={modeSwitch}
           over={over}
+          onGo={onGo}
+          onSelectId={openDay}
         />
-        <Itinerary
-          variant={variant}
-          onOpenDay={(id) => {
-            onSelectDay(id);
-            setMode('day');
-          }}
-        />
+        <Board variant={variant} routes={routes} selectedDayId={day?.id ?? null} onOpenDay={openDay} onGo={onGo} />
+        <div className="print-only">
+          <Itinerary variant={variant} onOpenDay={openDay} />
+        </div>
       </div>
     );
 
   return (
     <div className="route-view">
-      <DayStrip trip={trip} variant={variant} selectedDayId={day?.id ?? null} onSelect={selectDay} onVariant={onVariant} lead={modeSwitch} over={over} />
+      <DayStrip trip={trip} variant={variant} selectedDayId={day?.id ?? null} onSelect={selectDay} onVariant={onVariant} lead={modeSwitch} over={over} onGo={onGo} onSelectId={onSelectDay} />
       <aside className="planner">
         {day && (
           <DayPanel
@@ -146,6 +151,7 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
             onNext={idx < days.length - 1 ? () => onSelectDay(days[idx + 1].id) : undefined}
             onSelectDay={onSelectDay}
             onGo={onGo}
+            variant={variant}
           />
         )}
       </aside>
@@ -174,6 +180,11 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
             else if (action === 'skip') update((d) => skipQuest(d, qid), t('undo.skipped', { name }));
             else if (action === 'restore') update((d) => restoreQuest(d, qid));
             else update((d) => setQuestKind(d, qid, action), t(action === 'main' ? 'undo.toMain' : 'undo.toSide', { name }));
+          }}
+          onRemoveStop={(stopId) => {
+            if (!day) return;
+            const s = day.stops.find((x) => x.id === stopId);
+            update((d) => void removeStop(d, day.id, stopId), t('undo.toIdeas', { name: tx(s?.name) }));
           }}
           filter={filter}
           challenges={trip.challenges}

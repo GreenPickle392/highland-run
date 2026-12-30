@@ -1,17 +1,23 @@
-import { useMemo, useRef, useState } from 'react';
-import type { Chapter, Day, Quest, Stop, StopKind } from '../types';
+import { useMemo, useRef, useState, type DragEvent } from 'react';
+import type { Chapter, Day, Quest, Stop, StopKind, Variant } from '../types';
 import type { DayRoute } from '../lib/useRoutes';
 import { forgetRoute } from '../lib/useRoutes';
-import { addDayAfter, addPlaceToDay, challengesNear, dayDates, deleteDay, distanceToLineKm, favouriteThreshold, isOverLimit, kmLimit, moveStop, nameNight, partsNeeded, planQuest, questState, removeStop, setQuestKind, sharedDays, splitDay, type SplitResult } from '../lib/plan';
+import { addCostKm, addDayAfter, addPlaceToDay, challengesNear, dayDates, deleteDay, distanceToLineKm, favouriteThreshold, isOverLimit, kmLimit, moveStop, nameNight, partsNeeded, planQuest, questState, removeStop, setQuestKind, sharedDays, splitDay, type SplitResult } from '../lib/plan';
+import { addStay, nightKind, nightPlace, setNightStay, stayOfNight, stays } from '../lib/stays';
+import { fmtTime, stopTimes } from '../lib/times';
 import { nearestTown } from '../lib/geocode';
 import { dayGpx, download, googleMapsDirections, googleMapsNavigate } from '../lib/links';
 import { both, fmtDate, fmtDuration, fmtKm } from '../i18n';
 import { useStore } from '../store';
 import { Icon, kindIcon } from './Icons';
-import { KmLimitField, PlaceSearch } from './ui';
+import { KmLimitField, PlaceSearch, Stamp } from './ui';
 import { PlacePhoto } from './Photo';
 import { CHALLENGE_ICON } from './ChallengesView';
+import { MoveSheet } from './MoveSheet';
 import type { Tab } from './StartView';
+
+/** A riding day longer than this without a fuel stop gets a reminder: out west, stations are far apart. */
+const FUEL_KM = 200;
 
 interface Props {
   day: Day;
@@ -23,13 +29,18 @@ interface Props {
   onNext?: () => void;
   onSelectDay: (id: string) => void;
   onGo: (tab: Tab) => void;
+  variant: Variant;
 }
 
 const KINDS: StopKind[] = ['stop', 'sight', 'food', 'fuel', 'ferry', 'base', 'start'];
 
-export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext, onSelectDay, onGo }: Props) {
+export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext, onSelectDay, onGo, variant }: Props) {
   const { trip, update, t, tx, lang } = useStore();
   const [menu, setMenu] = useState(false);
+  const [moving, setMoving] = useState<string | null>(null);
+  const [armed, setArmed] = useState<string | null>(null);
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [dropAt, setDropAt] = useState<number | null>(null);
   const [details, setDetails] = useState(false);
   const [openStop, setOpenStop] = useState<string | null>(null);
   const [limitEdit, setLimitEdit] = useState(false);
@@ -75,8 +86,8 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
     const line = route?.parts.flatMap((p) => p.coords) ?? day.stops.map((s) => [s.lon, s.lat] as [number, number]);
     return trip.quests
       .filter((q) => questState(trip, q) === 'idea')
-      .map((q) => ({ q, km: distanceToLineKm(q, line) }))
-      .filter((x) => x.km < 45 || x.q.dayId === day.id)
+      .map((q) => ({ q, near: distanceToLineKm(q, line), km: addCostKm(day.stops, q) }))
+      .filter((x) => x.near < 45 || x.q.dayId === day.id)
       .sort((a, b) => a.km - b.km)
       .slice(0, 6);
   }, [trip, day, route]);
@@ -85,6 +96,35 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
 
   const fav = favouriteThreshold(trip.riders.length);
   const move = (from: number, to: number) => update((d) => moveStop(d, day.id, from, to));
+
+  // Where we sleep tonight.
+  const nk = nightKind(trip, day);
+  const stay = stayOfNight(trip, day.id);
+  const here = nightPlace(day);
+  const nightText = stay ? tx(stay.title) : t(('night.' + nk) as 'night.open');
+
+  // Times work themselves out from the first stop, the riding and the stops on the way.
+  const times = useMemo(() => stopTimes(day, route), [day, route]);
+
+  // Fuel: a long riding day without a fuel stop.
+  const limit = kmLimit(trip);
+  const noFuel = !day.noRiding && !!route && !route.pending && route.km > FUEL_KM && !day.stops.slice(1, -1).some((s) => s.kind === 'fuel');
+  const fuelAt = useMemo(() => {
+    const line = route?.parts.filter((p) => p.kind === 'road').flatMap((p) => p.coords) ?? [];
+    if (!noFuel || line.length < 2) return null;
+    return line[Math.floor(line.length / 2)];
+  }, [route, noFuel]);
+
+  // Reordering by dragging the handle (or with the arrow keys on it).
+  const dropIndex = (e: DragEvent<HTMLLIElement>, i: number) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return i + (e.clientY > r.top + r.height / 2 ? 1 : 0);
+  };
+  const endDrag = () => {
+    setArmed(null);
+    setDragFrom(null);
+    setDropAt(null);
+  };
 
   return (
     <section className="day-panel" aria-label={t('day.panel')}>
@@ -161,11 +201,17 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
             <Icon name="clock" size={15} />
             <b>{day.noRiding || !route ? '–' : fmtDuration(route.min, lang)}</b>
           </span>
-          <span className="stat stat-grow" title={t('day.sleep')}>
+          <button type="button" className={'stat stat-grow stat-btn' + (nk === 'open' ? ' stat-open' : '')} title={`${t('night.label')}: ${nightText}`} onClick={() => onGo('stays')}>
             <Icon name="bed" size={15} />
-            <b className="ellipsis">{tx(day.sleep) || '–'}</b>
-          </span>
+            <b className="ellipsis">{nightText}</b>
+            {stay && <Stamp status={stay.status} />}
+          </button>
         </div>
+        {!day.noRiding && route && limit > 0 && (
+          <div className={'km-meter' + (over ? ' over' : '')} title={t('day.meter', { km: Math.round(route.km), limit })} aria-hidden="true">
+            <span style={{ width: Math.min(100, (route.km / limit) * 100) + '%' }} />
+          </div>
+        )}
       </header>
 
       <div className="day-scroll">
@@ -176,8 +222,23 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
               <input value={tx(day.title)} onChange={(e) => editDay((d) => (d.title = e.target.value))} />
             </label>
             <label className="field">
-              <span>{t('day.sleep')}</span>
-              <input value={tx(day.sleep)} onChange={(e) => editDay((d) => (d.sleep = e.target.value))} />
+              <span>{t('night.label')}</span>
+              <select
+                value={stay?.id ?? ''}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v === '__new') update((d) => void addStay(d, here?.name ?? t('stay.newName'), [day.id], here), t('undo.stayAdded'));
+                  else update((d) => setNightStay(d, day.id, v || null), t('undo.nightSet'));
+                }}
+              >
+                <option value="">{nk === 'stay' ? t('night.open') : t(('night.' + nk) as 'night.open')}</option>
+                {stays(trip).map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {tx(b.title)}
+                  </option>
+                ))}
+                <option value="__new">{t('night.newHere', { place: here ? tx(here.name) : t('stay.newName') })}</option>
+              </select>
             </label>
             <label className="field">
               <span>{t('edit.tip')}</span>
@@ -217,6 +278,19 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
             <Icon name="ferry" size={16} /> {t('day.ferryIncl', { min: Math.round(route.ferryMin) })}
           </div>
         )}
+        {noFuel && route && (
+          <div className="note note-fuel">
+            <Icon name="fuel" size={16} />
+            <span>
+              {t('fuel.none', { km: fmtKm(route.km, lang), half: Math.round(route.km / 2) })}{' '}
+              {fuelAt && (
+                <a href={`https://www.google.com/maps/search/petrol+station/@${fuelAt[1].toFixed(4)},${fuelAt[0].toFixed(4)},11z`} target="_blank" rel="noreferrer">
+                  {t('fuel.find')}
+                </a>
+              )}
+            </span>
+          </div>
+        )}
         {route?.pending && <div className="note">{t('day.routing')}</div>}
         {route?.approx && !route.pending && (
           <div className="note note-warn">
@@ -246,8 +320,52 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
           {day.stops.map((s, i) => {
             const q = questOf(s);
             const isOpen = openStop === s.id;
+            const tm = times[i];
             return (
-              <li key={s.id} className={'stop stop-' + s.kind + (isOpen ? ' open' : '') + (q?.wiki ? ' has-thumb' : '')}>
+              <li
+                key={s.id}
+                className={'stop stop-' + s.kind + (isOpen ? ' open' : '') + (q?.wiki ? ' has-thumb' : '') + (dragFrom === i ? ' dragging' : '') + (dropAt === i ? ' drop-before' : '') + (dropAt === day.stops.length && i === day.stops.length - 1 ? ' drop-after' : '')}
+                draggable={armed === s.id}
+                onDragStart={(e) => {
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', s.id);
+                  setTimeout(() => setDragFrom(i), 0);
+                }}
+                onDragOver={(e) => {
+                  if (dragFrom === null) return;
+                  e.preventDefault();
+                  const at = dropIndex(e, i);
+                  if (at !== dropAt) setDropAt(at);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragFrom !== null && dropAt !== null) {
+                    const to = dropAt > dragFrom ? dropAt - 1 : dropAt;
+                    if (to !== dragFrom) move(dragFrom, to);
+                  }
+                  endDrag();
+                }}
+                onDragEnd={endDrag}
+              >
+                <button
+                  type="button"
+                  className="drag-handle"
+                  onPointerDown={() => setArmed(s.id)}
+                  onPointerUp={() => setArmed(null)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowUp' && i > 0) {
+                      e.preventDefault();
+                      move(i, i - 1);
+                    } else if (e.key === 'ArrowDown' && i < day.stops.length - 1) {
+                      e.preventDefault();
+                      move(i, i + 1);
+                    }
+                  }}
+                  aria-label={t('edit.drag', { name: tx(s.name) })}
+                  title={t('edit.dragHint')}
+                >
+                  <Icon name="grip" size={16} stroke={3.2} />
+                </button>
                 <span className="stop-num" style={{ background: s.kind === 'base' ? '#14213D' : color }}>
                   {i + 1}
                 </span>
@@ -257,13 +375,15 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
                     <Icon name={kindIcon[s.kind]} size={15} />
                     <b>{tx(s.name)}</b>
                     <input
-                      className="time-inline"
+                      className={'time-inline' + (s.time ? ' fixed' : '')}
                       value={s.time ?? ''}
-                      placeholder="--:--"
+                      placeholder={tm ? '≈' + fmtTime(tm.min) : '--:--'}
                       aria-label={t('edit.time')}
+                      title={s.time ? t('time.fixed') : t('time.auto')}
                       onChange={(e) => editDay((d) => (d.stops[i].time = e.target.value || undefined))}
                     />
                   </div>
+                  {tm?.late && <div className="stop-late">{t('time.late', { min: tm.late, time: s.time ?? '' })}</div>}
                   {s.note && !isOpen && <div className="stop-note">{tx(s.note)}</div>}
                   {q && (
                     <button
@@ -289,12 +409,6 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
                   )}
                 </div>
                 <div className="stop-tools">
-                  <button type="button" className="icon-btn icon-btn-small" onClick={() => move(i, i - 1)} disabled={i === 0} aria-label={t('edit.up')} title={t('edit.up')}>
-                    <Icon name="up" size={14} />
-                  </button>
-                  <button type="button" className="icon-btn icon-btn-small" onClick={() => move(i, i + 1)} disabled={i === day.stops.length - 1} aria-label={t('edit.down')} title={t('edit.down')}>
-                    <Icon name="down" size={14} />
-                  </button>
                   <button
                     type="button"
                     className={'icon-btn icon-btn-small' + (isOpen ? ' on' : '')}
@@ -338,6 +452,11 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
                       <a className="btn btn-small" href={googleMapsNavigate(s)} target="_blank" rel="noreferrer">
                         <Icon name="nav" size={14} /> {t('navigate')}
                       </a>
+                      {s.kind !== 'start' && s.kind !== 'base' && s.kind !== 'ferry' && (
+                        <button type="button" className="btn btn-small" onClick={() => setMoving(s.id)}>
+                          <Icon name="swap" size={14} /> {t('move.other')}
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -363,7 +482,7 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
                     <Icon name="plus" size={14} stroke={2.6} />
                     {q.wiki && <PlacePhoto wiki={q.wiki} alt="" tag={q.tag} className="chip-thumb" credit={false} />}
                     <span>{tx(q.name)}</span>
-                    <span className="idea-km">{km < 1 ? t('add.onRoute') : `${Math.round(km)} km`}</span>
+                    <span className="idea-km">{km < 3 ? t('add.onRoute') : `+${Math.round(km)} km`}</span>
                     {q.votes.length > 0 && (
                       <span className="idea-votes">
                         <Icon name="heart" size={11} fill="currentColor" stroke={1} /> {q.votes.length}
@@ -402,6 +521,7 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
         )}
       </div>
 
+      {moving && <MoveSheet what={{ kind: 'stop', dayId: day.id, stopId: moving }} variant={variant} onClose={() => setMoving(null)} onMoved={() => setOpenStop(null)} />}
       <footer className="day-actions">
         <a className="btn btn-primary" href={googleMapsDirections(day.stops)} target="_blank" rel="noreferrer">
           <Icon name="map" /> {t('day.gmaps')}

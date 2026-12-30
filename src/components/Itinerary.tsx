@@ -1,6 +1,8 @@
 import { Fragment, useMemo } from 'react';
 import type { Booking, Day, Variant } from '../types';
 import { bookingDates, dayDates, isOverLimit, kmLimit, planDays } from '../lib/plan';
+import { nightKind, stayOfNight } from '../lib/stays';
+import { roman } from './Chapters';
 import { useDayRoutes } from '../lib/useRoutes';
 import { fmtDate, fmtDuration, fmtKm } from '../i18n';
 import { useStore } from '../store';
@@ -8,7 +10,6 @@ import { Icon, kindIcon } from './Icons';
 import { PlacePhoto } from './Photo';
 import { KmLimitField, Stamp } from './ui';
 
-const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
 /** The whole plan on one page: every day with its stops, sights, riding and bed, plus the bookings that belong to it. */
 export function Itinerary({ variant, onOpenDay }: { variant: Variant; onOpenDay: (id: string) => void }) {
@@ -94,7 +95,7 @@ export function Itinerary({ variant, onOpenDay }: { variant: Variant; onOpenDay:
           )}
         </td>
         <td className="itin-sleep">
-          <span>{tx(d.sleep) || '–'}</span>
+          <span>{nightKind(trip, d) === 'stay' ? tx(stayOfNight(trip, d.id)!.title) : t(('night.' + nightKind(trip, d)) as 'night.open')}</span>
           {books
             .filter((x) => x.bed)
             .map(({ b }) => (
@@ -129,7 +130,7 @@ export function Itinerary({ variant, onOpenDay }: { variant: Variant; onOpenDay:
               <th>{t('itin.plan')}</th>
               <th>{t('itin.sights')}</th>
               <th>{t('itin.ride')}</th>
-              <th>{t('day.sleep')}</th>
+              <th>{t('night.label')}</th>
             </tr>
           </thead>
           <tbody>
@@ -143,7 +144,7 @@ export function Itinerary({ variant, onOpenDay }: { variant: Variant; onOpenDay:
                   {head && ch && (
                     <tr className="itin-chapter" style={{ ['--c' as string]: ch.color }}>
                       <td colSpan={5}>
-                        <span className="itin-ch-dot" /> {ROMAN[ci]} · {tx(ch.name)} {ch.base && <span className="muted">· {tx(ch.base)}</span>}
+                        <span className="itin-ch-dot" /> {roman(ci)} · {tx(ch.name)} {ch.base && <span className="muted">· {tx(ch.base)}</span>}
                       </td>
                     </tr>
                   )}

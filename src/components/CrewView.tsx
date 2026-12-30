@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { Rider, Trip } from '../types';
 import { RIDER_COLORS, createSeed } from '../data/seed';
 import { uid } from '../lib/plan';
-import { download } from '../lib/links';
+import { downloadBackup } from '../lib/backup';
 import { migrate, useStore } from '../store';
 import { FlagDE, FlagUK, Icon, Nessie } from './Icons';
 import { ShareCard } from './Share';
@@ -160,7 +160,7 @@ export function CrewView() {
           </h2>
           <p className="small">{t(sync.mode === 'shared' ? 'data.shared' : 'data.local')}</p>
           <div className="btn-col">
-            <button type="button" className="btn" onClick={() => download(`highland-run-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(trip, null, 2), 'application/json')}>
+            <button type="button" className="btn" onClick={() => downloadBackup(trip)}>
               <Icon name="download" /> {t('data.export')}
             </button>
             <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
@@ -256,7 +256,7 @@ export function JoinScreen() {
           disabled={!chosen}
           onClick={() => {
             if (!chosen) return;
-            if (name.trim()) update((d) => void (d.riders.find((x) => x.id === chosen.id)!.name = name.trim()));
+            if (name.trim() && name.trim() !== chosen.name) update((d) => void (d.riders.find((x) => x.id === chosen.id)!.name = name.trim()));
             setMe(chosen.id);
           }}
         >

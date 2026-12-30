@@ -21,14 +21,14 @@ import {
 import { useDayRoutes } from '../lib/useRoutes';
 import { FACTS } from '../data/facts';
 import { TravelInfo } from './TravelInfo';
-import { ShareNudge } from './Share';
+import { BackupNudge, ShareNudge } from './Share';
 import { fmtDate, fmtDuration, fmtKm } from '../i18n';
 import { useStore } from '../store';
 import { Icon, Nessie, type IconName } from './Icons';
 import { AddPoll, DeadlineChip, PollCard } from './Polls';
 import { RiderToken } from './ui';
 
-export type Tab = 'start' | 'route' | 'quests' | 'challenges' | 'wallet' | 'packing' | 'crew';
+export type Tab = 'start' | 'route' | 'stays' | 'quests' | 'challenges' | 'wallet' | 'packing' | 'crew';
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
@@ -116,7 +116,7 @@ export function StartView({ variant, onVariant, onGo, onHelp, onShare }: Props) 
       text: t('step4.text'),
       status: nextBooking ? t('step4.status', { done: booked, n: needed.length, next: tx(nextBooking.title) }) : t('step4.done'),
       done: booked === needed.length && needed.length > 0,
-      go: () => onGo('wallet'),
+      go: () => onGo(nextBooking?.type === 'bed' ? 'stays' : 'wallet'),
       cta: t('step4.cta'),
     },
     {
@@ -134,6 +134,7 @@ export function StartView({ variant, onVariant, onGo, onHelp, onShare }: Props) 
   return (
     <div className="page start">
       <ShareNudge onGo={onShare} />
+      <BackupNudge />
       <section className="hero card">
         <div className="hero-main">
           <div className="kicker">{meRider ? t('start.hello', { name: rn(meRider) }) : t('start.helloAll')}</div>

@@ -11,6 +11,8 @@ import { PackingView } from './components/PackingView';
 import { StartView, type Tab } from './components/StartView';
 import { TripView } from './components/TripView';
 import { WalletView } from './components/WalletView';
+import { StaysView } from './components/StaysView';
+import { nights } from './lib/stays';
 import { RiderToken } from './components/ui';
 import { SyncBadge, SyncGate } from './components/Share';
 
@@ -18,6 +20,7 @@ import { SyncBadge, SyncGate } from './components/Share';
 const TABS: { id: Tab; icon: IconName }[] = [
   { id: 'start', icon: 'compass' },
   { id: 'route', icon: 'map' },
+  { id: 'stays', icon: 'bed' },
   { id: 'quests', icon: 'quest' },
   { id: 'challenges', icon: 'trophy' },
   { id: 'wallet', icon: 'wallet' },
@@ -102,6 +105,7 @@ export default function App() {
   };
 
   const openPolls = me ? trip.polls.filter((p) => !p.closed && !pollDecided(p, trip.riders.length) && !p.options.some((o) => o.votes.includes(me))).length : 0;
+  const openNights = nights(trip, variant).filter((n) => n.kind === 'open').length;
   const meRider = trip.riders.find((r) => r.id === me);
   // A shared trip that is loading or cannot be opened shows its own screen instead.
   const blocked = sync.mode === 'shared' && ['loading', 'unreachable', 'newer', 'gone'].includes(sync.state);
@@ -120,6 +124,11 @@ export default function App() {
               <Icon name={x.icon} />
               <span>{t(('tab.' + x.id) as 'tab.start')}</span>
               {x.id === 'start' && openPolls > 0 && <span className="badge">{openPolls}</span>}
+              {x.id === 'stays' && openNights > 0 && (
+                <span className="badge" title={t('stay.chipOpen', { n: openNights })}>
+                  {openNights}
+                </span>
+              )}
             </button>
           ))}
         </nav>
@@ -181,7 +190,8 @@ export default function App() {
         {tab === 'quests' && <QuestsView onShowDay={showDay} variant={variant} />}
         {tab === 'challenges' && <ChallengesView onShowDay={showDay} variant={variant} />}
         {tab === 'packing' && <PackingView onVote={() => goStart('poll-sleep')} onTravel={() => goStart('travel')} />}
-        {tab === 'wallet' && <WalletView />}
+        {tab === 'stays' && <StaysView variant={variant} onVariant={changeVariant} onShowDay={showDay} onGo={setTab} />}
+        {tab === 'wallet' && <WalletView onGo={setTab} />}
         {tab === 'crew' && <CrewView />}
       </main>
 

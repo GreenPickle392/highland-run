@@ -70,6 +70,9 @@ const P: Record<string, string> = {
   warn: 'M12 3.5 2.5 20h19L12 3.5ZM12 10v4.5m0 2.8v.2',
   split: 'M12 3v18M7 8l-4 4 4 4M3 12h6m8-4 4 4-4 4m4-4h-6',
   filter: 'M4 5h16l-6 7.5V18l-4 2v-7.5L4 5Z',
+  grip: 'M9 5.5h.01M15 5.5h.01M9 12h.01M15 12h.01M9 18.5h.01M15 18.5h.01',
+  scissors: 'M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm2.1-13.1L20 19M8.1 16.1 20 5',
+  layers: 'M12 3 3 8l9 5 9-5-9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5',
 };
 
 export type IconName = keyof typeof P;

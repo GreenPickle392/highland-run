@@ -29,7 +29,6 @@ import {
   packProgress,
   removeChapterDay,
   setEndDate,
-  stayNights,
   addPlaceToDay,
   bestInsertIndex,
   dayDates,
@@ -56,6 +55,7 @@ import { daySegments, decodePolyline, segmentKey, simplify, haversineKm } from '
 import { dayGpx, googleMapsDirections, googleMapsNavigate } from './links';
 import routes from '../data/routes.json';
 import { isTrip, migrate } from '../store';
+import { nightKind, stayOfNight } from './stays';
 
 const trip = (): Trip => createSeed();
 const exp = (over: Partial<Expense>): Expense => ({ id: Math.random().toString(36), date: '2027-08-15', what: 'x', amount: 0, currency: 'EUR', paidBy: 'r1', split: [], category: 'other', ...over });
@@ -445,7 +445,7 @@ describe('bookings follow the plan', () => {
 
   it('counts the nights at each base from the days', () => {
     const t = trip();
-    expect(stayNights(t, 'd02', 'A')).toBe(4);
+    expect(t.bookings.find((b) => b.id === 'b3')!.dayIds).toEqual(['d02', 'd03', 'd04', 'd05']);
     expect(when(t, 'b3')).toEqual([{ dayId: 'd02', date: '2027-08-15', nights: 4, until: '2027-08-19' }]);
     expect(when(t, 'b5')).toEqual([
       { dayId: 'd06', date: '2027-08-19', nights: 3, until: '2027-08-22', variant: 'A' },
@@ -573,7 +573,7 @@ describe('saved data from version 2', () => {
     const m = migrate(v2())!;
     const seed = trip();
     expect(isTrip(m)).toBe(true);
-    expect(m.version).toBe(5);
+    expect(m.version).toBe(6);
     expect(m.polls.map((p) => p.id)).toEqual(['return', 'sleep', 'freeday']);
     const b = (id: string) => m.bookings.find((x) => x.id === id)!;
     expect(b('b1').dayIds).toEqual(['d01']);
@@ -640,8 +640,9 @@ describe('riding limit and splitting long days', () => {
     const parts = r.dayIds.map((id) => t.days.find((d) => d.id === id)!);
     expect(parts[0].stops[0].name).toEqual(start.name);
     expect(parts[2].stops.at(-1)!.name).toEqual({ en: 'IJmuiden ferry terminal', de: 'Fährterminal IJmuiden' });
-    expect(parts[0].sleep).toEqual(night);
-    expect(parts[2].sleep).toEqual({ en: 'Ferry cabin', de: 'Fährkabine' });
+    expect(stayOfNight(t, parts[0].id)!.title).toEqual(night);
+    expect(stayOfNight(t, parts[0].id)!.status).toBe('open');
+    expect(nightKind(t, parts[2])).toBe('ferry');
     expect(parts[0].title).toEqual({ en: 'Stuttgart to the ferry · 1/3', de: expect.stringMatching(/ · 1\/3$/) });
     // Each night is where the previous part ends and the next begins, roughly a third of the way each.
     for (let i = 0; i < 2; i++) {
@@ -670,7 +671,7 @@ describe('riding limit and splitting long days', () => {
     expect(names).toContain(endName);
     expect(p2.stops[0].name).toEqual(end.name);
     expect(p2.stops[0].questId).toBeUndefined();
-    expect(p1.sleep).toEqual(end.name);
+    expect(stayOfNight(t, p1.id)!.title).toEqual(end.name);
     // The Skye ferry is in the first part, and so is its booking.
     expect(p1.stops.some((s) => s.ferryToNext)).toBe(true);
     expect(t.bookings.find((b) => b.id === 'b2')!.dayIds).toEqual([p1.id]);
@@ -689,11 +690,12 @@ describe('riding limit and splitting long days', () => {
     nameNight(t, n, night, { en: 'Night near Koblenz', de: 'Übernachtung bei Koblenz' });
     const p1 = t.days.find((d) => d.id === n.dayId)!;
     expect(p1.stops.at(-1)!.name).toEqual({ en: 'Night near Koblenz', de: 'Übernachtung bei Koblenz' });
-    expect(p1.sleep).toEqual({ en: 'Night near Koblenz', de: 'Übernachtung bei Koblenz' });
+    const stay = stayOfNight(t, p1.id)!;
+    expect(stay.title).toEqual({ en: 'Night near Koblenz', de: 'Übernachtung bei Koblenz' });
     expect(t.days.find((d) => d.id === n.nextDayId)!.stops[0].name).toEqual({ en: 'Night near Koblenz', de: 'Übernachtung bei Koblenz' });
-    p1.sleep = 'Hotel Rhein';
+    stay.title = 'Hotel Rhein';
     nameNight(t, n, { en: 'Night near Koblenz', de: 'Übernachtung bei Koblenz' }, 'Somewhere else');
-    expect(p1.sleep).toBe('Hotel Rhein');
+    expect(stay.title).toBe('Hotel Rhein');
   });
 
   it('leaves rest days and short days alone', () => {
@@ -733,7 +735,7 @@ describe('saved data from version 3', () => {
     v3.startDate = '2027-08-07';
     const m = migrate(v3)!;
     expect(isTrip(m)).toBe(true);
-    expect(m.version).toBe(5);
+    expect(m.version).toBe(6);
     expect(m.polls.map((p) => p.id)).toEqual(['return', 'sleep', 'freeday']);
     expect(m.startDate).toBe('2027-08-07');
     expect(m.packing[0].done).toEqual(['r3']);
@@ -790,7 +792,7 @@ describe('saved data from version 4', () => {
     eta.done = ['r2'];
     const m = migrate(v4)!;
     expect(isTrip(m)).toBe(true);
-    expect(m.version).toBe(5);
+    expect(m.version).toBe(6);
     const note = (id: string) => m.packing.find((p) => p.id === id)!.note;
     expect(note('pk2')).toEqual(V4_NOTE_UPDATES[0].now);
     expect(note('pk5')).toBe('Ask Jens, he has the folder');

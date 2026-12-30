@@ -5,7 +5,8 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { Challenge, Chapter, Crossing, Day, Quest } from '../types';
 import type { DayRoute } from '../lib/useRoutes';
-import { dayNumber, mapCategory } from '../lib/plan';
+import { addCostKm, dayNumber, isOverLimit, kmLimit, mapCategory } from '../lib/plan';
+import { fmtKm } from '../i18n';
 import type { MapFilter } from '../lib/mapFilter';
 import { getWiki, photoRef, requestWiki } from '../lib/wiki';
 import { useStore } from '../store';
@@ -46,6 +47,8 @@ interface Props {
   onPlayEnd: () => void;
   onQuestAction: (questId: string, action: QuestAction) => void;
   onAddPoint: (p: PointPlace, where: 'day' | 'idea') => void;
+  /** Takes a stop of the selected day off the day (sights go back to the ideas) */
+  onRemoveStop: (stopId: string) => void;
   /** What to show: kinds of places, challenges, the other days' routes */
   filter: MapFilter;
   challenges: Challenge[];
@@ -113,11 +116,19 @@ function escapeHtml(s: string) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-/** Popup content with real buttons (MapLibre popups take DOM nodes). */
-function popupNode(html: string, buttons: { label: string; primary?: boolean; onClick: () => void }[]): HTMLElement {
-  const el = document.createElement('div');
+type PopButton = { label: string | (() => string); primary?: boolean; onClick: () => void };
+
+/**
+ * Popup content with real buttons (MapLibre popups take DOM nodes). Labels and the info line can be functions:
+ * they are filled in each time the popup opens (the km change depends on the day selected at that moment).
+ */
+function popupNode(html: string, buttons: PopButton[], info?: () => string): HTMLElement & { refresh: () => void } {
+  const el = document.createElement('div') as HTMLDivElement & { refresh: () => void };
   el.className = 'pop';
   el.innerHTML = html;
+  const infoEl = document.createElement('div');
+  if (info) el.appendChild(infoEl);
+  const fills: (() => void)[] = [];
   if (buttons.length) {
     const row = document.createElement('div');
     row.className = 'pop-actions';
@@ -125,12 +136,19 @@ function popupNode(html: string, buttons: { label: string; primary?: boolean; on
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn-small' + (b.primary ? ' btn-primary' : '');
-      btn.textContent = b.label;
+      const fill = () => (btn.textContent = typeof b.label === 'function' ? b.label() : b.label);
+      fill();
+      fills.push(fill);
       btn.addEventListener('click', b.onClick);
       row.appendChild(btn);
     }
     el.appendChild(row);
   }
+  el.refresh = () => {
+    fills.forEach((f) => f());
+    if (info) infoEl.innerHTML = info();
+  };
+  el.refresh();
   return el;
 }
 
@@ -151,8 +169,33 @@ export function MapView(p: Props) {
   const challengeMarkers = useRef<Marker[]>([]);
   const clickPopup = useRef<Popup | null>(null);
   const playingRef = useRef(false);
-  const latest = useRef({ p, t, lang });
-  latest.current = { p, t, lang };
+  const latest = useRef({ p, t, lang, trip });
+  latest.current = { p, t, lang, trip };
+
+  /** What adding a place to the selected day would do: extra km (rough) and the day's length before and after. */
+  const estimate = (pt: { lat: number; lon: number }) => {
+    const { p: cur, trip: tr } = latest.current;
+    const day = cur.days.find((d) => d.id === cur.selectedDayId);
+    if (!day) return null;
+    const cost = addCostKm(day.stops, pt);
+    const r = cur.routes[day.id];
+    const before = !day.noRiding && r ? r.km : undefined;
+    const after = before !== undefined ? before + cost : undefined;
+    return { cost, before, after, over: after !== undefined && isOverLimit(tr, after) };
+  };
+  const addLabel = (pt: { lat: number; lon: number }, move = false) => {
+    const { p: cur, t: tr } = latest.current;
+    const e = estimate(pt);
+    const n = cur.selectedDayNum;
+    if (!e || e.cost < 3) return tr(move ? 'map.moveToDay' : 'map.addToDay', { n });
+    return tr(move ? 'map.moveToDayKm' : 'map.addToDayKm', { n, km: Math.round(e.cost) });
+  };
+  const kmInfo = (pt: { lat: number; lon: number }) => {
+    const { p: cur, t: tr, lang: lg, trip: tp } = latest.current;
+    const e = estimate(pt);
+    if (!e || e.before === undefined || e.after === undefined || e.cost < 3) return '';
+    return `<div class="pop-km${e.over ? ' over' : ''}">${escapeHtml(tr('day'))} ${cur.selectedDayNum}: ${escapeHtml(fmtKm(e.before, lg))} → ${escapeHtml(fmtKm(e.after, lg, true))}${e.over ? '<br>' + escapeHtml(tr('map.overLimit', { limit: kmLimit(tp) })) : ''}</div>`;
+  };
 
   // Create the map once.
   useEffect(() => {
@@ -221,10 +264,14 @@ export function MapView(p: Props) {
       }
       const { lat, lng } = e.lngLat;
       const place: PointPlace = { name: tr('map.pinName'), lat, lon: lng };
-      const node = popupNode(`<div class="small muted">${escapeHtml(tr('map.addHere'))}</div><b class="pop-name">${escapeHtml(tr('search.loading'))}</b>`, [
-        { label: tr('map.addToDay', { n: cur.selectedDayNum }), primary: true, onClick: () => (latest.current.p.onAddPoint(place, 'day'), clickPopup.current?.remove()) },
-        { label: tr('map.saveIdea'), onClick: () => (latest.current.p.onAddPoint(place, 'idea'), clickPopup.current?.remove()) },
-      ]);
+      const node = popupNode(
+        `<div class="small muted">${escapeHtml(tr('map.addHere'))}</div><b class="pop-name">${escapeHtml(tr('search.loading'))}</b>`,
+        [
+          { label: () => addLabel(place), primary: true, onClick: () => (latest.current.p.onAddPoint(place, 'day'), clickPopup.current?.remove()) },
+          { label: tr('map.saveIdea'), onClick: () => (latest.current.p.onAddPoint(place, 'idea'), clickPopup.current?.remove()) },
+        ],
+        () => kmInfo(place),
+      );
       clickPopup.current?.remove();
       clickPopup.current = new Popup({ offset: 6, className: 'hr-popup', maxWidth: '260px' }).setLngLat(e.lngLat).setDOMContent(node).addTo(map);
       // Name the spot with a free reverse lookup (Photon / OpenStreetMap).
@@ -295,12 +342,15 @@ export function MapView(p: Props) {
       el.style.setProperty('--pin', color);
       el.textContent = String(i + 1);
       el.setAttribute('aria-label', `${i + 1}. ${tx(s.name)}`);
-      const popup = new Popup({ offset: 18, closeButton: false, className: 'hr-popup' }).setHTML(
+      const removable = s.kind === 'sight' || !!s.questId;
+      const node = popupNode(
         `<b>${escapeHtml(tx(s.name))}</b>${s.time ? `<div class="muted">${escapeHtml(s.time)}</div>` : ''}${s.note ? `<div>${escapeHtml(tx(s.note))}</div>` : ''}`,
+        removable ? [{ label: t('map.takeOut', { n: p.selectedDayNum }), onClick: () => latest.current.p.onRemoveStop(s.id) }] : [],
       );
+      const popup = new Popup({ offset: 18, closeButton: false, className: 'hr-popup', maxWidth: '260px' }).setDOMContent(node);
       markers.current.push(new Marker({ element: el }).setLngLat([s.lon, s.lat]).setPopup(popup).addTo(map));
     });
-  }, [ready, p.days, p.selectedDayId, p.chapters, tx]);
+  }, [ready, p.days, p.selectedDayId, p.selectedDayNum, p.chapters, tx, t]);
 
   // Quest stars: main quests, side quests on the route, and ideas you can add with one click.
   useEffect(() => {
@@ -329,17 +379,22 @@ export function MapView(p: Props) {
       const votes = q.votes.length && q.kind === 'side' ? `<div class="small">${escapeHtml(t('quest.wants', { n: q.votes.length }))}</div>` : '';
       const label = { main: t('quest.main'), side: t('legend.planned'), idea: t('legend.idea'), skipped: t('filter.skipped') }[cat];
       const head = `<div class="small muted">${escapeHtml(label)}${onDay ? ' · ' + escapeHtml(t('day')) + ' ' + dayNumber(trip, onDay) : ''}</div><b>${escapeHtml(tx(q.name))}</b>${q.desc ? `<div>${escapeHtml(tx(q.desc))}</div>` : ''}${votes}`;
-      const buttons: { label: string; primary?: boolean; onClick: () => void }[] = onDay
-        ? [{ label: t('map.showDay', { n: dayNumber(trip, onDay) }), onClick: () => latest.current.p.onSelectDay(onDay) }]
+      // Planned on another day: move it here. Not planned: add it here. Both show what it does to the day.
+      const buttons: PopButton[] = onDay
+        ? [
+            { label: () => addLabel(q, true), primary: true, onClick: act(q.id, 'plan') },
+            { label: t('map.showDay', { n: dayNumber(trip, onDay) }), onClick: () => latest.current.p.onSelectDay(onDay) },
+          ]
         : [
-            { label: t('map.addToDay', { n: p.selectedDayNum }), primary: true, onClick: act(q.id, 'plan') },
+            { label: () => addLabel(q), primary: true, onClick: act(q.id, 'plan') },
             cat === 'skipped' ? { label: t('quest.restore'), onClick: act(q.id, 'restore') } : { label: t('quest.skip'), onClick: act(q.id, 'skip') },
           ];
       buttons.push(q.kind === 'main' ? { label: t('kind.toSide'), onClick: act(q.id, 'side') } : { label: t('kind.toMain'), onClick: act(q.id, 'main') });
-      const node = popupNode(head, buttons);
+      const node = popupNode(head, buttons, () => kmInfo(q));
       const popup = new Popup({ offset: 16, className: 'hr-popup', maxWidth: '260px' }).setDOMContent(node);
       // The photo comes from the Wikipedia cache (loaded in the background for all places).
       popup.on('open', () => {
+        node.refresh();
         const info = getWiki(photoRef(q.wiki));
         if (info?.thumb && !node.querySelector('.pop-photo')) {
           const img = document.createElement('img');

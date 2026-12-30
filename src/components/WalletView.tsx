@@ -6,6 +6,7 @@ import { fmtDate, fmtMoney, fmtNumber } from '../i18n';
 import { useStore } from '../store';
 import { Icon, type IconName } from './Icons';
 import { Empty, Modal, RiderToken, Stamp, safeUrl } from './ui';
+import type { Tab } from './StartView';
 
 const TYPE_ICON: Record<BookingType, IconName> = { ferry: 'ferry', bed: 'bed', ticket: 'ticket', other: 'coin' };
 const CATS: ExpenseCategory[] = ['ferry', 'bed', 'fuel', 'food', 'tickets', 'other'];
@@ -26,7 +27,7 @@ function useBookingWhen() {
   };
 }
 
-export function WalletView() {
+export function WalletView({ onGo }: { onGo: (tab: Tab) => void }) {
   const { trip, update, me, t, tx, lang, rn } = useStore();
   const [editing, setEditing] = useState<Booking | 'new' | null>(null);
   const [prefill, setPrefill] = useState<Partial<Expense> | null>(null);
@@ -42,6 +43,10 @@ export function WalletView() {
   const maxAbs = Math.max(1, ...Object.values(bal).map(Math.abs));
   const whenOf = useBookingWhen();
   const eur = (x: number) => fmtMoney(x, 'EUR', lang);
+  // Beds live on the Stays page now; here they are one line with their total.
+  const beds = trip.bookings.filter((b) => b.type === 'bed');
+  const bedsDone = beds.filter((b) => b.status === 'booked' || b.status === 'deposit').length;
+  const bedsEur = beds.filter((b) => b.status !== 'optional').reduce((a, b) => a + (b.price ? toEur(b.price, b.currency, trip.gbpToEur) : 0), 0);
 
   return (
     <div className="page">
@@ -88,7 +93,24 @@ export function WalletView() {
           </button>
         </div>
         <div className="tickets">
-          {trip.bookings.map((b) => {
+          {beds.length > 0 && (
+            <article className="ticket ticket-stays">
+              <div className="ticket-main">
+                <div className="ticket-type">
+                  <Icon name="bed" size={16} /> {t('tab.stays')}
+                </div>
+                <h3>{t('wallet.staysLine', { done: bedsDone, n: beds.length })}</h3>
+                <div className="small muted">{t('wallet.staysSub')}</div>
+              </div>
+              <div className="ticket-stub">
+                <div className="ticket-price">{bedsEur ? '≈ ' + eur(bedsEur) : '–'}</div>
+                <button type="button" className="btn btn-small" onClick={() => onGo('stays')}>
+                  {t('wallet.staysOpen')} <Icon name="right" size={14} />
+                </button>
+              </div>
+            </article>
+          )}
+          {trip.bookings.filter((b) => b.type !== 'bed').map((b) => {
             const paid = expensesForBooking(trip, b.id).reduce((s, e) => s + toEur(e.amount, e.currency, trip.gbpToEur), 0);
             return (
               <article key={b.id} className={'ticket ticket-' + b.status}>
@@ -404,8 +426,9 @@ function ExpenseForm({ prefill, onDone }: { prefill?: Partial<Expense>; onDone: 
   );
 }
 
-function BookingEditor({ booking, onClose }: { booking: Booking | null; onClose: () => void }) {
-  const { trip, update, t, tx, lang } = useStore();
+/** Edits a booking; with `stay` it is a bed on the Stays page (its nights are set there, plus who booked it). */
+export function BookingEditor({ booking, onClose, stay }: { booking: Booking | null; onClose: () => void; stay?: boolean }) {
+  const { trip, update, t, tx, lang, rn } = useStore();
   const dates = dayDates(trip);
   const shared = sharedDays(trip);
   const dayOptions = [
@@ -413,13 +436,13 @@ function BookingEditor({ booking, onClose }: { booking: Booking | null; onClose:
     ...(['A', 'B'] as const).flatMap((v) => variantDays(trip, v).map((d, i) => ({ d, label: `${t('day')} ${shared.length + i + 1} (${v})` }))),
   ];
   const [b, setB] = useState<Booking>(
-    booking ? { ...booking, title: tx(booking.title), detail: tx(booking.detail), when: tx(booking.when), note: tx(booking.note) } : { id: uid('b'), type: 'bed', status: 'open', currency: 'GBP', title: '' },
+    booking ? { ...booking, title: tx(booking.title), detail: tx(booking.detail), when: tx(booking.when), note: tx(booking.note) } : { id: uid('b'), type: 'ferry', status: 'open', currency: 'GBP', title: '' },
   );
   const set = <K extends keyof Booking>(k: K, v: Booking[K]) => setB((x) => ({ ...x, [k]: v }));
   // Keep the original bilingual text when a field was not touched.
   const keep = (k: 'title' | 'detail' | 'when' | 'note') => (booking && tx(booking[k]) === b[k] ? booking[k] : (b[k] as string) || undefined);
   return (
-    <Modal title={booking ? t('booking.edit') : t('booking.add')} onClose={onClose}>
+    <Modal title={stay ? t('stay.edit') : booking ? t('booking.edit') : t('booking.add')} onClose={onClose}>
       <form
         className="form"
         onSubmit={(e) => {
@@ -435,16 +458,18 @@ function BookingEditor({ booking, onClose }: { booking: Booking | null; onClose:
         }}
       >
         <div className="field-row">
+          {!stay && (
           <label className="field">
             <span>{t('booking.type')}</span>
             <select value={b.type} onChange={(e) => set('type', e.target.value as BookingType)}>
-              {(['ferry', 'bed', 'ticket', 'other'] as BookingType[]).map((x) => (
+              {((b.type === 'bed' ? ['ferry', 'bed', 'ticket', 'other'] : ['ferry', 'ticket', 'other']) as BookingType[]).map((x) => (
                 <option key={x} value={x}>
                   {t(('btype.' + x) as 'btype.ferry')}
                 </option>
               ))}
             </select>
           </label>
+          )}
           <label className="field grow">
             <span>{t('booking.status')}</span>
             <div className="seg">
@@ -464,6 +489,19 @@ function BookingEditor({ booking, onClose }: { booking: Booking | null; onClose:
           <span>{t('booking.detail')}</span>
           <input value={(b.detail as string) ?? ''} onChange={(e) => set('detail', e.target.value)} />
         </label>
+        {stay ? (
+          <label className="field">
+            <span>{t('stay.bookedByLabel')}</span>
+            <select value={b.bookedBy ?? ''} onChange={(e) => set('bookedBy', e.target.value || undefined)}>
+              <option value="">–</option>
+              {trip.riders.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {rn(r)}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
         <div className="field-row">
           <label className="field grow">
             <span>{t('booking.day')}</span>
@@ -481,6 +519,7 @@ function BookingEditor({ booking, onClose }: { booking: Booking | null; onClose:
             <input value={(b.when as string) ?? ''} onChange={(e) => set('when', e.target.value)} />
           </label>
         </div>
+        )}
         <div className="field-row">
           <label className="field">
             <span>{t('booking.price')}</span>

@@ -1,4 +1,5 @@
 import type { Day, Quest, Stop, StopKind, Text, Trip } from '../types';
+import { toV6, type TripV5 } from '../lib/stays.ts';
 import { SEED_WIKI, moreIdeas, seedChallenges, seedPacking } from './extras.ts';
 
 /**
@@ -86,7 +87,7 @@ const stop = (k: keyof typeof P, name: Text, kind: StopKind, time?: string, note
 const base1 = t('Base 1 · Fort William', 'Basis 1 · Fort William');
 const base2 = t('Base 2 · near Edinburgh', 'Basis 2 · nahe Edinburgh');
 
-const days: Day[] = [
+const days: (Day & { sleep?: Text })[] = [
   {
     id: 'd01', chapterId: 'c1',
     title: t('Stuttgart to the ferry', 'Stuttgart zur Fähre'),
@@ -304,6 +305,9 @@ export function createSeed(): Trip {
   return structuredClone(seedTrip);
 }
 
+/** The original days in format 5 (with their example times and sleep texts), for converting older plans. */
+export const seedDaysV5 = days;
+
 /** Adds the Wikipedia article (for photos) and a tag to the original places. */
 function withWiki(quests: Quest[]): Quest[] {
   return quests.map((q) => {
@@ -312,7 +316,7 @@ function withWiki(quests: Quest[]): Quest[] {
   });
 }
 
-export const seedTrip: Trip = {
+const seedV5: TripV5 = {
   version: 5,
   title: 'Highland Run 2027',
   startDate: '2027-08-14',
@@ -429,3 +433,6 @@ export const seedTrip: Trip = {
   ],
   updatedAt: '2026-12-29T12:00:00.000Z',
 };
+
+/** The starting plan, in the current format: the sleep texts become stays, the example times work themselves out. */
+export const seedTrip: Trip = toV6(seedV5, days);

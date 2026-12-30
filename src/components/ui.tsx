@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { Rider } from '../types';
 import { useStore } from '../store';
 import { Helmet, Icon } from './Icons';
@@ -49,7 +50,7 @@ export function TokenRow({ riders, ids, max = 8, size = 24 }: { riders: Rider[];
   );
 }
 
-export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Modal({ title, onClose, children, wide, className }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {
   const { t } = useStore();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -60,7 +61,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   }, [onClose]);
   return (
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={'modal card' + (wide ? ' modal-wide' : '')} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
+      <div className={'modal card' + (wide ? ' modal-wide' : '') + (className ? ' ' + className : '')} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
         <div className="modal-head">
           <h2>{title}</h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label={t('close')}>
@@ -187,5 +188,47 @@ export function KmLimitField({ compact }: { compact?: boolean }) {
       />
       <span>{t('limit.unit')}</span>
     </label>
+  );
+}
+
+/** A small panel under a button (rendered on top of everything, so scrolling strips do not cut it off). */
+export function Popover({ anchor, onClose, label, width = 330, children }: { anchor: HTMLElement | null; onClose: () => void; label: string; width?: number; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<CSSProperties | null>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useLayoutEffect(() => {
+    const place = () => {
+      if (!anchor) return;
+      const r = anchor.getBoundingClientRect();
+      const w = Math.min(width, window.innerWidth - 16);
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+      const below = window.innerHeight - r.bottom - 14;
+      if (below < 280 && r.top > below) setPos({ left, width: w, bottom: window.innerHeight - r.top + 6, maxHeight: r.top - 14 });
+      else setPos({ left, width: w, top: r.bottom + 6, maxHeight: below });
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [anchor, width]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close.current();
+    const onDown = (e: PointerEvent) => {
+      const el = e.target as Node;
+      if (!ref.current?.contains(el) && !anchor?.contains(el)) close.current();
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onDown);
+    };
+  }, [anchor]);
+  if (!pos) return null;
+  return createPortal(
+    <div className="popover card" role="dialog" aria-label={label} ref={ref} style={pos}>
+      {children}
+    </div>,
+    document.body,
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { HistoryEntry } from '../lib/sync';
 import { HttpError } from '../lib/sync';
+import { BACKUP_DAYS, backupState, downloadBackup } from '../lib/backup';
 import { useStore } from '../store';
 import { Icon, Nessie } from './Icons';
 
@@ -68,6 +69,30 @@ export function ShareNudge({ onGo }: { onGo: () => void }) {
       <span className="grow">{t('share.nudge')}</span>
       <button type="button" className="btn btn-small btn-primary" onClick={onGo}>
         {t('share.nudgeBtn')} <Icon name="right" size={14} />
+      </button>
+    </div>
+  );
+}
+
+/** A reminder to download a backup when this device has none, or none for two weeks while the plan changed. */
+export function BackupNudge() {
+  const { trip, t } = useStore();
+  const [, setTick] = useState(0);
+  const b = backupState(trip);
+  if (b.days !== null && (b.days < BACKUP_DAYS || !b.changed)) return null;
+  return (
+    <div className="card share-nudge backup-nudge">
+      <Icon name="download" size={20} />
+      <span className="grow">{b.days === null ? t('backup.never') : t('backup.old', { n: b.days })}</span>
+      <button
+        type="button"
+        className="btn btn-small"
+        onClick={() => {
+          downloadBackup(trip);
+          setTick((x) => x + 1);
+        }}
+      >
+        <Icon name="download" size={14} /> {t('data.export')}
       </button>
     </div>
   );

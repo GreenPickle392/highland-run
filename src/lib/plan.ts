@@ -1,5 +1,6 @@
 import type { Booking, Challenge, Day, PackItem, Poll, PollOption, Quest, Stop, StopKind, Text, Trip, Variant } from '../types';
-import { haversineKm } from './routing';
+import { haversineKm } from './routing.ts';
+import { currencyAt, endsAtFerry, stayRuns } from './stays.ts';
 
 /* ---------- polls ---------- */
 
@@ -149,20 +150,6 @@ export function ferryHomeDay(trip: Trip, variant: Variant): Day | undefined {
 
 /* ---------- bookings follow the plan ---------- */
 
-const sleepKey = (d: Day) => (typeof d.sleep === 'string' ? d.sleep : d.sleep?.en ?? '').trim().toLowerCase();
-
-/** Nights in a row at the same place, starting with the night of this day, in the plan for this way home. */
-export function stayNights(trip: Trip, dayId: string, variant: Variant): number {
-  const days = planDays(trip, variant);
-  const i = days.findIndex((d) => d.id === dayId);
-  if (i < 0) return 0;
-  const key = sleepKey(days[i]);
-  if (!key) return 1;
-  let n = 0;
-  while (i + n < days.length && sleepKey(days[i + n]) === key) n++;
-  return n;
-}
-
 export interface BookingDate {
   /** Set when the date only applies to one way home */
   variant?: Variant;
@@ -176,21 +163,16 @@ export interface BookingDate {
 /** The dates of a booking, worked out from the days it is linked to. One entry per way home where they differ. */
 export function bookingDates(trip: Trip, b: Booking): BookingDate[] {
   const dates = dayDates(trip);
+  if (b.type === 'bed') {
+    const a = stayRuns(trip, b, 'A');
+    const bb = stayRuns(trip, b, 'B');
+    if (JSON.stringify(a) === JSON.stringify(bb)) return a;
+    return [...a.map((r) => ({ ...r, variant: 'A' as Variant })), ...bb.map((r) => ({ ...r, variant: 'B' as Variant }))];
+  }
   const out: BookingDate[] = [];
   for (const id of b.dayIds ?? []) {
     const day = trip.days.find((d) => d.id === id);
-    if (!day) continue;
-    const date = dates[id];
-    if (b.type !== 'bed') {
-      out.push({ dayId: id, date, ...(day.variant ? { variant: day.variant } : {}) });
-      continue;
-    }
-    const variants: Variant[] = day.variant ? [day.variant] : ['A', 'B'];
-    const per = variants.map((v) => ({ v, n: stayNights(trip, id, v) }));
-    const same = per.every((x) => x.n === per[0].n);
-    for (const x of same ? [per[0]] : per) {
-      out.push({ dayId: id, date, nights: x.n, until: addDaysIso(date, x.n), ...(day.variant || !same ? { variant: x.v } : {}) });
-    }
+    if (day) out.push({ dayId: id, date: dates[id], ...(day.variant ? { variant: day.variant } : {}) });
   }
   return out;
 }
@@ -337,18 +319,29 @@ export function addPlaceToDay(trip: Trip, dayId: string, place: NewPlace): Stop 
     ...(place.note ? { note: place.note } : {}),
   };
   day.stops.splice(bestInsertIndex(day.stops, place), 0, stop);
-  if (day.noRiding && day.stops.length > 1) delete day.noRiding;
+  wakeRestDay(day);
   return stop;
 }
 
-/** Puts a quest on a day (moving it if it was on another day). */
-export function planQuest(trip: Trip, questId: string, dayId: string) {
+/** A rest day at the base becomes a riding day once a place is added (a day on foot in a city stays one). */
+function wakeRestDay(day: Day) {
+  if (day.noRiding && day.stops.length > 2 && day.stops.some((s) => s.kind === 'base' || s.kind === 'start')) delete day.noRiding;
+}
+
+/** Puts a quest on a day (moving it if it was on another day), where it fits best or at a given position. */
+export function planQuest(trip: Trip, questId: string, dayId: string, index?: number) {
   const q = trip.quests.find((x) => x.id === questId);
   if (!q) return;
   unplanQuest(trip, questId);
   delete q.skipped;
   q.dayId = dayId;
-  addPlaceToDay(trip, dayId, { name: q.name, lat: q.lat, lon: q.lon, kind: 'sight', questId, note: q.desc });
+  const stop = addPlaceToDay(trip, dayId, { name: q.name, lat: q.lat, lon: q.lon, kind: 'sight', questId, note: q.desc });
+  if (stop && index !== undefined) {
+    const day = trip.days.find((d) => d.id === dayId)!;
+    const from = day.stops.indexOf(stop);
+    day.stops.splice(from, 1);
+    day.stops.splice(Math.max(0, Math.min(index, day.stops.length)), 0, stop);
+  }
 }
 
 /** Takes a quest off the route; it stays in the ideas. */
@@ -469,7 +462,6 @@ export function addDayAfter(trip: Trip, dayId: string, title: Text): string | nu
     chapterId: ref.chapterId,
     ...(ref.variant ? { variant: ref.variant } : {}),
     title,
-    ...(ref.sleep ? { sleep: ref.sleep } : {}),
     noRiding: true,
     stops: base
       ? [
@@ -479,12 +471,15 @@ export function addDayAfter(trip: Trip, dayId: string, title: Text): string | nu
       : [],
   };
   trip.days.splice(i + 1, 0, day);
+  // The extra night is at the same place as the night before.
+  for (const b of trip.bookings) if (b.type === 'bed' && b.dayIds?.includes(ref.id)) b.dayIds.push(id);
   return id;
 }
 
-/** Deletes a day; its quests go back to the ideas. Later days move one date back. */
+/** Deletes a day; its quests go back to the ideas, its night leaves its stay. Later days move one date back. */
 export function deleteDay(trip: Trip, dayId: string) {
   trip.days = trip.days.filter((d) => d.id !== dayId);
+  for (const b of trip.bookings) if (b.type === 'bed' && b.dayIds?.includes(dayId)) b.dayIds = b.dayIds.filter((x) => x !== dayId);
 }
 
 /* ---------- progress ---------- */
@@ -562,6 +557,8 @@ export interface NightStop {
   nextDayId: string;
   lat: number;
   lon: number;
+  /** The open stay made for this night */
+  stayId?: string;
 }
 
 export interface SplitResult {
@@ -577,7 +574,7 @@ const partTitle = (base: Text, n: number, of: number): Text =>
   typeof base === 'string' ? `${base} · ${n}/${of}` : { en: `${base.en} · ${n}/${of}`, de: `${base.de} · ${n}/${of}` };
 
 /**
- * Splits a long riding day into `parts` days of about the same distance, with nights on the way.
+ * Splits a long riding day into `parts` days of about the same distance, with nights on the way (each gets an open stay).
  * A night goes to an existing stop when one is close to the right place, otherwise onto the road between
  * two stops (`line` is the day's route, [lon, lat], so the night lands on the road itself).
  * The new days come before the day, which keeps its id, its last part, its bed and its bookings; a ferry
@@ -682,10 +679,17 @@ export function splitDay(trip: Trip, dayId: string, parts: number, night: Text, 
     chapterId: day.chapterId,
     ...(day.variant ? { variant: day.variant } : {}),
     title: partTitle(day.title, p + 1, count),
-    sleep: nightsAt[p].end.name,
     stops: ps,
   }));
   const dayIds = [...ids, day.id];
+  // Every new night on the way needs a bed (unless the part ends at the overnight ferry).
+  const stayIds = newDays.map((nd, p) => {
+    if (endsAtFerry(trip, nd)) return undefined;
+    const end = nightsAt[p].end;
+    const sid = uid('st');
+    trip.bookings.push({ id: sid, type: 'bed', status: 'open', title: end.name, currency: currencyAt(end), dayIds: [nd.id], lat: end.lat, lon: end.lon });
+    return sid;
+  });
 
   // A ferry crossing in an earlier part takes its booking along.
   const ferryPart = partStops.findIndex((ps) => ps.slice(0, -1).some((s) => s.ferryToNext));
@@ -700,7 +704,9 @@ export function splitDay(trip: Trip, dayId: string, parts: number, night: Text, 
 
   return {
     dayIds,
-    newNights: nightsAt.flatMap((x, p) => (x.made ? [{ endId: x.end.id, startId: x.start.id, dayId: dayIds[p], nextDayId: dayIds[p + 1], lat: x.end.lat, lon: x.end.lon }] : [])),
+    newNights: nightsAt.flatMap((x, p) =>
+      x.made ? [{ endId: x.end.id, startId: x.start.id, dayId: dayIds[p], nextDayId: dayIds[p + 1], lat: x.end.lat, lon: x.end.lon, ...(stayIds[p] ? { stayId: stayIds[p] } : {}) }] : [],
+    ),
     nightNames: nightsAt.map((x) => x.end.name),
   };
 }
@@ -714,7 +720,8 @@ export function nameNight(trip: Trip, night: NightStop, oldName: Text, name: Tex
   const start = next?.stops.find((s) => s.id === night.startId);
   if (end && same(end.name)) end.name = name;
   if (start && same(start.name)) start.name = name;
-  if (d && same(d.sleep)) d.sleep = name;
+  const stay = night.stayId ? trip.bookings.find((b) => b.id === night.stayId) : undefined;
+  if (stay && same(stay.title)) stay.title = name;
 }
 
 /* ---------- main and side quests, map categories ---------- */
@@ -737,4 +744,75 @@ export function mapCategory(trip: Trip, q: Quest, planDayIds: Set<string>): MapC
   if (!d && q.skipped) return 'skipped';
   if (q.kind === 'main') return 'main';
   return d ? 'side' : 'idea';
+}
+
+/* ---------- rough distances while planning ---------- */
+
+/** Roads are longer than the straight line: a rough factor for estimates before the real route is known. */
+export const ROAD_FACTOR = 1.3;
+
+type Pt = { lat: number; lon: number };
+
+/** Extra km (rough, by road) when a place goes into a list of stops at a position. */
+export function insertCostKm(stops: Pt[], index: number, p: Pt): number {
+  if (!stops.length) return 0;
+  const a = stops[index - 1];
+  const b = stops[index];
+  const km = a && b ? haversineKm(a, p) + haversineKm(p, b) - haversineKm(a, b) : a ? haversineKm(a, p) : haversineKm(p, b!);
+  return Math.max(0, km) * ROAD_FACTOR;
+}
+
+/** Extra km (rough) when a place joins a day where it fits best. A day with one stop rides there and back. */
+export function addCostKm(stops: Stop[], p: Pt): number {
+  if (!stops.length) return 0;
+  if (stops.length === 1) return 2 * haversineKm(stops[0], p) * ROAD_FACTOR;
+  return insertCostKm(stops, bestInsertIndex(stops, p), p);
+}
+
+/** Km (rough) a day gets shorter when one of its stops goes. */
+export function removeSaveKm(stops: Stop[], index: number): number {
+  const s = stops[index];
+  if (!s) return 0;
+  const rest = stops.filter((_, i) => i !== index);
+  return insertCostKm(rest, index, s);
+}
+
+/* ---------- moving things between days ---------- */
+
+/** Moves a stop to another day: to a given position, or where it fits best. */
+export function moveStopToDay(trip: Trip, fromDayId: string, stopId: string, toDayId: string, index?: number) {
+  const from = trip.days.find((d) => d.id === fromDayId);
+  const to = trip.days.find((d) => d.id === toDayId);
+  const i = from?.stops.findIndex((s) => s.id === stopId) ?? -1;
+  if (!from || !to || i < 0) return;
+  const [s] = from.stops.splice(i, 1);
+  if (s.ferryToNext && from !== to) delete s.ferryToNext;
+  const at = index === undefined ? bestInsertIndex(to.stops, s) : Math.max(0, Math.min(index, to.stops.length));
+  to.stops.splice(at, 0, s);
+  wakeRestDay(to);
+  if (s.questId) {
+    const q = trip.quests.find((x) => x.id === s.questId);
+    if (q) q.dayId = toDayId;
+  }
+}
+
+/**
+ * Moves a day to another place in the plan (before another day of the same part: shared, or the same way home,
+ * or to the end of that part). A day dropped among the days of another chapter joins that chapter.
+ */
+export function moveDay(trip: Trip, dayId: string, beforeId: string | null) {
+  const day = trip.days.find((d) => d.id === dayId);
+  if (!day || beforeId === dayId) return;
+  const part = (d: Day) => d.variant ?? '';
+  const before = beforeId ? trip.days.find((d) => d.id === beforeId) : null;
+  if (before && part(before) !== part(day)) return;
+  const list = trip.days.filter((d) => part(d) === part(day) && d.id !== dayId);
+  const at = before ? list.indexOf(before) : list.length;
+  list.splice(at, 0, day);
+  const prev = list[at - 1];
+  const next = list[at + 1];
+  if (day.chapterId !== prev?.chapterId && day.chapterId !== next?.chapterId) day.chapterId = (prev ?? next ?? day).chapterId;
+  // Put the part back in its place, keeping the other parts as they are.
+  let k = 0;
+  trip.days = trip.days.map((d) => (part(d) === part(day) ? list[k++] : d));
 }
