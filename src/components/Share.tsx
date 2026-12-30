@@ -60,40 +60,44 @@ export function SyncGate() {
 }
 
 /** Start page, local plan only: a hint that the plan is not shared yet. */
-export function ShareNudge({ onGo }: { onGo: () => void }) {
-  const { sync, t } = useStore();
-  if (sync.mode !== 'local') return null;
-  return (
-    <div className="card share-nudge">
-      <Icon name="share" size={20} />
-      <span className="grow">{t('share.nudge')}</span>
-      <button type="button" className="btn btn-small btn-primary" onClick={onGo}>
-        {t('share.nudgeBtn')} <Icon name="right" size={14} />
-      </button>
-    </div>
-  );
-}
-
-/** A reminder to download a backup when this device has none, or none for two weeks while the plan changed. */
-export function BackupNudge() {
-  const { trip, t } = useStore();
+/**
+ * The start page's reminders in one slim card: putting the plan online (while only this browser has it),
+ * and a backup when this device has none, or none for two weeks while the plan changed.
+ */
+export function Notices({ onShare }: { onShare: () => void }) {
+  const { sync, trip, t } = useStore();
   const [, setTick] = useState(0);
+  const local = sync.mode === 'local';
   const b = backupState(trip);
-  if (b.days !== null && (b.days < BACKUP_DAYS || !b.changed)) return null;
+  const backup = b.days === null || (b.days >= BACKUP_DAYS && b.changed);
+  if (!local && !backup) return null;
   return (
-    <div className="card share-nudge backup-nudge">
-      <Icon name="download" size={20} />
-      <span className="grow">{b.days === null ? t('backup.never') : t('backup.old', { n: b.days })}</span>
-      <button
-        type="button"
-        className="btn btn-small"
-        onClick={() => {
-          downloadBackup(trip);
-          setTick((x) => x + 1);
-        }}
-      >
-        <Icon name="download" size={14} /> {t('data.export')}
-      </button>
+    <div className="card notices">
+      {local && (
+        <div className="notice">
+          <Icon name="share" size={17} />
+          <span className="grow">{t('share.nudgeShort')}</span>
+          <button type="button" className="btn btn-small btn-primary" onClick={onShare}>
+            {t('share.nudgeBtn')} <Icon name="right" size={13} />
+          </button>
+        </div>
+      )}
+      {backup && (
+        <div className="notice">
+          <Icon name="download" size={17} />
+          <span className="grow">{b.days === null ? t('backup.neverShort') : t('backup.oldShort', { n: b.days })}</span>
+          <button
+            type="button"
+            className="btn btn-small"
+            onClick={() => {
+              downloadBackup(trip);
+              setTick((x) => x + 1);
+            }}
+          >
+            <Icon name="download" size={13} /> {t('backup.btn')}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

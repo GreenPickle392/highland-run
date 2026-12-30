@@ -202,7 +202,7 @@ export function Board({ variant, routes, selectedDayId, onOpenDay, onGo }: Props
             return (
               <li
                 key={s.id}
-                className={'bstop bstop-' + s.kind + (stopOver === i ? ' drop-before' : '') + (drag?.kind === 'stop' && drag.stopId === s.id ? ' dragging' : '') + (qq?.kind === 'main' ? ' main' : '')}
+                className={'bstop bstop-' + s.kind + (stopOver === i ? ' drop-before' : '') + (drag?.kind === 'stop' && drag.stopId === s.id ? ' dragging' : '') + (qq?.kind === 'main' ? ' bstop-mainq' : '')}
                 draggable={!fixed}
                 onDragStart={(e) => start(e, { kind: 'stop', dayId: d.id, stopId: s.id })}
                 onDragEnd={end}
@@ -258,6 +258,8 @@ export function Board({ variant, routes, selectedDayId, onOpenDay, onGo }: Props
           onDrop={drop}
         >
           <header className="bch-band">
+            {/* Stays in view while the board scrolls sideways (one day per screen on a phone). */}
+            <div className="bch-band-in">
             {runIndex >= 0 && runs.length > 1 && (
               <span className="bch-grip" draggable onDragStart={(e) => start(e, { kind: 'run', index: runIndex })} onDragEnd={end} title={t('board.dragChapter')} aria-hidden="true">
                 <Icon name="grip" size={15} stroke={3} />
@@ -269,6 +271,7 @@ export function Board({ variant, routes, selectedDayId, onOpenDay, onGo }: Props
             <span className="bch-sub">
               {ch?.stay ? (stay ? t('board.stayAt', { place: tx(stay.title) }) : t('chapter.stay')) : t('chapter.road')} · {(g.days.length === 1 ? t('chapter.oneDay') : t('chapter.days', { n: g.days.length }))}
             </span>
+            </div>
           </header>
           <div className="bch-days">
             {g.days.map((d, i) => (

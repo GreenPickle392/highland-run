@@ -17,15 +17,17 @@ import { RiderToken } from './components/ui';
 import { SyncBadge, SyncGate } from './components/Share';
 
 /** In planning order. Crew lives in the helmet menu at the top right. */
-const TABS: { id: Tab; icon: IconName }[] = [
+const TABS: { id: Tab; icon: IconName; more?: boolean }[] = [
   { id: 'start', icon: 'compass' },
   { id: 'route', icon: 'map' },
   { id: 'stays', icon: 'bed' },
   { id: 'quests', icon: 'quest' },
-  { id: 'challenges', icon: 'trophy' },
-  { id: 'wallet', icon: 'wallet' },
-  { id: 'packing', icon: 'bag' },
+  // On a phone these sit behind "More", with Crew: five buttons fit the bottom bar.
+  { id: 'challenges', icon: 'trophy', more: true },
+  { id: 'wallet', icon: 'wallet', more: true },
+  { id: 'packing', icon: 'bag', more: true },
 ];
+const MORE: { id: Tab; icon: IconName }[] = [...TABS.filter((x) => x.more), { id: 'crew', icon: 'crew' }];
 const ALL_TABS: Tab[] = [...TABS.map((x) => x.id), 'crew'];
 
 function tabFromHash(): Tab {
@@ -40,6 +42,7 @@ export default function App() {
   const leading = leadingVariant(trip);
   const [variant, setVariant] = useState<Variant>(leading);
   const [menu, setMenu] = useState(false);
+  const [more, setMore] = useState(false);
   const [help, setHelp] = useState(false);
 
   // Follow the crew's vote when it changes.
@@ -120,7 +123,7 @@ export default function App() {
 
         <nav className="tabs" aria-label={t('nav')}>
           {TABS.map((x) => (
-            <button key={x.id} type="button" className={'tab' + (tab === x.id ? ' on' : '')} onClick={() => setTab(x.id)} aria-current={tab === x.id ? 'page' : undefined} title={t(('tab.' + x.id + '.hint') as 'tab.start.hint')}>
+            <button key={x.id} type="button" className={'tab' + (x.more ? ' tab-extra' : '') + (tab === x.id ? ' on' : '')} onClick={() => setTab(x.id)} aria-current={tab === x.id ? 'page' : undefined} title={t(('tab.' + x.id + '.hint') as 'tab.start.hint')}>
               <Icon name={x.icon} />
               <span>{t(('tab.' + x.id) as 'tab.start')}</span>
               {x.id === 'start' && openPolls > 0 && <span className="badge">{openPolls}</span>}
@@ -131,7 +134,31 @@ export default function App() {
               )}
             </button>
           ))}
+          <button type="button" className={'tab tab-more' + (MORE.some((x) => x.id === tab) ? ' on' : '')} onClick={() => setMore((m) => !m)} aria-expanded={more} aria-haspopup="menu">
+            <Icon name="more" stroke={3} />
+            <span>{t('tab.more')}</span>
+          </button>
         </nav>
+        {more && (
+          <div className="more-back" onClick={() => setMore(false)}>
+            <div className="more-menu card" role="menu" onClick={(e) => e.stopPropagation()}>
+              {MORE.map((x) => (
+                <button
+                  key={x.id}
+                  type="button"
+                  role="menuitem"
+                  className={'me-item' + (tab === x.id ? ' on' : '')}
+                  onClick={() => {
+                    setTab(x.id);
+                    setMore(false);
+                  }}
+                >
+                  <Icon name={x.icon} size={18} /> {x.id === 'crew' ? t('me.crew') : t(('tab.' + x.id) as 'tab.start')}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="topbar-right">
           <SyncBadge onClick={() => goTo('crew', 'share')} />
@@ -163,6 +190,26 @@ export default function App() {
                 >
                   <Icon name="crew" size={18} /> {t('me.crew')}
                 </button>
+                <div className="me-phone">
+                  <div className="flags" role="group" aria-label={t('language')}>
+                    <button type="button" className={'flag' + (lang === 'en' ? ' on' : '')} onClick={() => setLang('en')} aria-pressed={lang === 'en'} aria-label="English">
+                      <FlagUK size={24} /> English
+                    </button>
+                    <button type="button" className={'flag' + (lang === 'de' ? ' on' : '')} onClick={() => setLang('de')} aria-pressed={lang === 'de'} aria-label="Deutsch">
+                      <FlagDE size={24} /> Deutsch
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="me-item"
+                    onClick={() => {
+                      setHelp(true);
+                      setMenu(false);
+                    }}
+                  >
+                    <Icon name="help" size={18} /> {t('help.open')}
+                  </button>
+                </div>
                 <div className="small muted pad-s">{t('me.switchHint')}</div>
                 {trip.riders.map((r) => (
                   <button

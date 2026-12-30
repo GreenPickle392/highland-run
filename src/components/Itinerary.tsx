@@ -72,7 +72,7 @@ export function Itinerary({ variant, onOpenDay }: { variant: Variant; onOpenDay:
           {sights.map((s) => {
             const q = s.questId ? trip.quests.find((x) => x.id === s.questId) : undefined;
             return (
-              <span key={s.id} className={'itin-sight' + (q?.kind === 'main' ? ' main' : '')}>
+              <span key={s.id} className={'itin-sight' + (q?.kind === 'main' ? ' itin-mainq' : '')}>
                 <PlacePhoto wiki={q?.wiki} alt="" tag={q?.tag} mainId={q?.kind === 'main' ? q.id : undefined} className="thumb" credit={false} />
                 {tx(s.name)}
               </span>

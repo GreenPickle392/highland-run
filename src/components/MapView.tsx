@@ -1,20 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Map as MLMap, Marker, NavigationControl, Popup, ScaleControl, setWorkerUrl, type GeoJSONSource, type LngLatBoundsLike } from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
-// MapLibre 6 loads its worker from a separate file; let Vite ship it and tell MapLibre where it is.
-import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-import type { Challenge, Chapter, Crossing, Day, Quest } from '../types';
+import { Map as MLMap, Marker, NavigationControl, Popup, ScaleControl, type GeoJSONSource, type LngLatBoundsLike } from 'maplibre-gl';
+import { STYLE, escapeHtml, firstSymbolLayer, recolor, stayPin, stayPoint, toneOf } from './mapKit';
+import { stayRuns, stays } from '../lib/stays';
+import type { Challenge, Chapter, Crossing, Day, Quest, Variant } from '../types';
 import type { DayRoute } from '../lib/useRoutes';
-import { addCostKm, dayNumber, isOverLimit, kmLimit, mapCategory } from '../lib/plan';
-import { fmtKm } from '../i18n';
+import { addCostKm, dayNumber, distanceToLineKm, isOverLimit, kmLimit, mapCategory } from '../lib/plan';
+import { fmtDate, fmtKm } from '../i18n';
 import type { MapFilter } from '../lib/mapFilter';
 import { getWiki, photoRef, requestWiki } from '../lib/wiki';
 import { useStore } from '../store';
-
-setWorkerUrl(workerUrl);
-
-/** Free vector tiles from OpenFreeMap (OpenStreetMap data): no account, no key. */
-const STYLE = 'https://tiles.openfreemap.org/styles/positron';
 
 export interface Padding {
   top: number;
@@ -53,7 +47,14 @@ interface Props {
   filter: MapFilter;
   challenges: Challenge[];
   onOpenChallenges: () => void;
+  variant: Variant;
+  /** 'day': ideas near the selected day only; 'trip' (after "Whole trip"): all of them */
+  scope: 'day' | 'trip';
+  onOpenStays: () => void;
 }
+
+/** Ideas this far from the selected day's route show while planning that day. */
+const NEAR_KM = 40;
 
 export type QuestAction = 'plan' | 'skip' | 'restore' | 'main' | 'side';
 
@@ -79,41 +80,6 @@ function boundsOf(coords: LngLat[]): LngLatBoundsLike | null {
 function dayCoords(day: Day, route?: DayRoute): LngLat[] {
   const fromRoute = route?.parts.flatMap((p) => p.coords) ?? [];
   return fromRoute.length ? fromRoute : day.stops.map((s) => [s.lon, s.lat] as LngLat);
-}
-
-function recolor(map: MLMap) {
-  const set = (layer: string, prop: string, value: unknown) => {
-    if (map.getLayer(layer)) map.setPaintProperty(layer, prop as never, value as never);
-  };
-  set('background', 'background-color', '#F4EDDF');
-  set('water', 'fill-color', '#A9CCE6');
-  set('waterway', 'line-color', '#A9CCE6');
-  set('park', 'fill-color', '#DCE8CB');
-  set('landcover_wood', 'fill-color', '#D3E3C1');
-  set('landuse_residential', 'fill-color', '#EEE3CF');
-  set('building', 'fill-color', '#E9DDC7');
-  set('boundary_2', 'line-color', '#9C8FB5');
-  for (const l of ['label_city', 'label_city_capital', 'label_town', 'label_village', 'label_other', 'label_country_1', 'label_country_2', 'label_country_3', 'label_state']) {
-    set(l, 'text-color', '#14213D');
-    set(l, 'text-halo-color', '#FFF9EE');
-  }
-  set('water_name_point_label', 'text-color', '#2C5F8A');
-  set('water_name_line_label', 'text-color', '#2C5F8A');
-  // Soft shaded relief (Natural Earth) at low zoom: the Highlands should look like mountains.
-  if (map.getSource('ne2_shaded') && !map.getLayer('hr-relief')) {
-    map.addLayer(
-      { id: 'hr-relief', type: 'raster', source: 'ne2_shaded', maxzoom: 10, paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 4, 0.35, 9, 0.12], 'raster-saturation': -0.4 } },
-      map.getLayer('park') ? 'park' : undefined,
-    );
-  }
-}
-
-function firstSymbolLayer(map: MLMap): string | undefined {
-  return map.getStyle().layers?.find((l) => l.type === 'symbol')?.id;
-}
-
-function escapeHtml(s: string) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 type PopButton = { label: string | (() => string); primary?: boolean; onClick: () => void };
@@ -167,6 +133,7 @@ export function MapView(p: Props) {
   const markers = useRef<Marker[]>([]);
   const questMarkers = useRef<Marker[]>([]);
   const challengeMarkers = useRef<Marker[]>([]);
+  const stayMarkers = useRef<Marker[]>([]);
   const clickPopup = useRef<Popup | null>(null);
   const playingRef = useRef(false);
   const latest = useRef({ p, t, lang, trip });
@@ -363,6 +330,9 @@ export function MapView(p: Props) {
     for (const d of trip.days) for (const s of d.stops) if (s.questId) dayOfQuest.set(s.questId, d.id);
     const f = p.filter;
     const act = (id: string, a: QuestAction) => () => latest.current.p.onQuestAction(id, a);
+    // While planning a day, only the ideas near it: the map stays readable. "Whole trip" shows them all.
+    const selDay = p.days.find((d) => d.id === p.selectedDayId);
+    const line = p.scope === 'day' && selDay ? dayCoords(selDay, p.routes[selDay.id]) : [];
 
     for (const q of p.quests) {
       const onDay = dayOfQuest.get(q.id);
@@ -370,6 +340,7 @@ export function MapView(p: Props) {
       const cat = mapCategory(trip, q, planDayIds);
       if (!cat || !f[cat]) continue; // other way home, or filtered out
       if (f.tag !== 'all' && q.tag !== f.tag) continue;
+      if ((cat === 'idea' || cat === 'skipped') && line.length > 1 && distanceToLineKm(q, line) > NEAR_KM) continue;
       const pin = cat === 'side' ? 'planned' : cat;
       const el = document.createElement('button');
       el.type = 'button';
@@ -407,7 +378,44 @@ export function MapView(p: Props) {
       questMarkers.current.push(new Marker({ element: el }).setLngLat([q.lon, q.lat]).setPopup(popup).addTo(map));
     }
     requestWiki(p.quests.map((q) => photoRef(q.wiki) ?? '').filter(Boolean));
-  }, [ready, trip, p.quests, p.days, p.selectedDayId, p.selectedDayNum, p.filter, t, tx]);
+  }, [ready, trip, p.quests, p.days, p.routes, p.selectedDayId, p.selectedDayNum, p.filter, p.scope, t, tx]);
+
+  // Where we sleep: a house for every stay of this plan, on every day. Click it to plan a day from there.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    stayMarkers.current.forEach((m) => m.remove());
+    stayMarkers.current = [];
+    const ids = p.days.map((d) => d.id);
+    for (const b of stays(trip)) {
+      if (!b.dayIds?.some((id) => ids.includes(id))) continue;
+      const at = stayPoint(b, p.days);
+      if (!at) continue;
+      const runs = stayRuns(trip, b, p.variant);
+      const nightsN = runs.reduce((a, r) => a + r.nights, 0);
+      const when = runs.map((r) => `${fmtDate(r.date, lang, 'dm')} → ${fmtDate(r.until, lang, 'dm')}`).join(', ');
+      // The days that start at this stay: the day after each of its nights.
+      const from = ids.map((id, i) => (b.dayIds!.includes(id) && ids[i + 1] ? ids[i + 1] : null)).filter((x): x is string => !!x);
+      const status = t(('status.' + b.status) as 'status.open');
+      const head = `<div class="small muted">${escapeHtml(t('map.stay'))} · ${escapeHtml(nightsN === 1 ? t('booking.night') : t('booking.nights', { n: nightsN }))} · ${escapeHtml(when)}</div><b>${escapeHtml(tx(b.title))}</b><div class="pop-status pop-status-${toneOf(b)}">${escapeHtml(status)}</div>${from.length ? `<div class="small pop-from">${escapeHtml(t('map.planFrom'))}</div>` : ''}`;
+      const popup = new Popup({ offset: [0, -40], className: 'hr-popup', maxWidth: '280px' });
+      const node = popupNode(head, [
+        ...from.map((id) => ({
+          label: `${t('day')} ${ids.indexOf(id) + 1}`,
+          primary: id === p.selectedDayId,
+          onClick: () => {
+            popup.remove();
+            latest.current.p.onSelectDay(id);
+          },
+        })),
+        { label: t('map.openStays'), onClick: () => latest.current.p.onOpenStays() },
+      ]);
+      popup.setDOMContent(node);
+      const el = stayPin(tx(b.title), toneOf(b), `${t('map.stay')}: ${tx(b.title)}`);
+      // Pinned at its corner, so the label runs to the right and the pointer marks the spot above the stop's pin.
+      stayMarkers.current.push(new Marker({ element: el, anchor: 'bottom-left', offset: [-19, -16] }).setLngLat([at.lon, at.lat]).setPopup(popup).addTo(map));
+    }
+  }, [ready, trip, p.days, p.variant, p.selectedDayId, lang, t, tx]);
 
   // Challenges with a place (summits, swims, food) as small trophies.
   useEffect(() => {

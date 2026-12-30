@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import type { Day, QuestTag, Variant } from '../types';
 import { addIdea, addPlaceToDay, isOverLimit, mapCategory, planDays, planQuest, removeStop, restoreQuest, setQuestKind, skipQuest, type MapCategory } from '../lib/plan';
 import { DEFAULT_FILTER, useMapFilter } from '../lib/mapFilter';
@@ -36,6 +36,10 @@ interface Props {
 }
 
 type Mode = 'day' | 'list';
+/** On a phone the day is a panel over the map: just its head, half the screen, or (nearly) all of it. */
+type Sheet = 'peek' | 'half' | 'full';
+/** The room the panel has: the map's area under the day strip. */
+const mapHeight = (sheet: HTMLElement) => (sheet.parentElement?.querySelector('.route-map') as HTMLElement | null)?.offsetHeight ?? 600;
 const MODE_KEY = 'highland-run.route-mode';
 
 /** The route planner: days and their stops on the left, the map on the right. */
@@ -58,8 +62,53 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
   const chapterNum = roman(trip.chapters.findIndex((c) => c.id === day?.chapterId));
 
   const [filter, setFilter] = useMapFilter();
-  // Open on laptops, folded on phones (it would cover most of the map).
-  const [filterOpen, setFilterOpen] = useState(() => window.matchMedia('(min-width: 900px)').matches);
+  // Folded: the Filter button opens it when needed, so the map stays clear.
+  const [filterOpen, setFilterOpen] = useState(false);
+  // Planning a day shows the ideas near it; "Whole trip" shows them all until another day is picked.
+  const [scope, setScope] = useState<'day' | 'trip'>('day');
+  useEffect(() => setScope('day'), [selectedDayId]);
+
+  const [sheet, setSheet] = useState<Sheet>('peek');
+  const sheetRef = useRef<HTMLElement>(null);
+  const [sheetH, setSheetH] = useState(0);
+  useEffect(() => {
+    const el = sheetRef.current;
+    if (!mobile || !el) return;
+    const ro = new ResizeObserver(() => setSheetH(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mobile, mode]);
+  const drag = useRef<{ y: number; h: number; moved: boolean } | null>(null);
+  const sheetDown = (e: PointerEvent<HTMLButtonElement>) => {
+    drag.current = { y: e.clientY, h: sheetRef.current?.offsetHeight ?? 0, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const sheetMove = (e: PointerEvent<HTMLButtonElement>) => {
+    const d = drag.current;
+    const el = sheetRef.current;
+    if (!d || !el) return;
+    const dy = d.y - e.clientY;
+    if (Math.abs(dy) > 6) d.moved = true;
+    if (d.moved) el.style.height = Math.max(90, Math.min(mapHeight(el) - 10, d.h + dy)) + 'px';
+  };
+  const sheetUp = () => {
+    const d = drag.current;
+    const el = sheetRef.current;
+    drag.current = null;
+    if (!d || !el) return;
+    if (!d.moved) return setSheet((s) => (s === 'peek' ? 'half' : s === 'half' ? 'full' : 'peek'));
+    // Snap to the nearest of the three heights.
+    const h = el.offsetHeight;
+    const total = mapHeight(el);
+    const peek = ((el.querySelector('.day-head') as HTMLElement | null)?.offsetHeight ?? 160) + 20;
+    const options: [Sheet, number][] = [
+      ['peek', peek],
+      ['half', total * 0.55],
+      ['full', total - 10],
+    ];
+    el.style.height = '';
+    setSheet(options.reduce((a, b) => (Math.abs(b[1] - h) < Math.abs(a[1] - h) ? b : a))[0]);
+  };
   const planDayIds = useMemo(() => new Set(days.map((d) => d.id)), [days]);
   const counts = useMemo(() => {
     const c: Record<MapCategory, number> = { main: 0, side: 0, idea: 0, skipped: 0 };
@@ -88,7 +137,7 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
     return { km, min };
   }, [days, routes]);
 
-  const padding: Padding = mobile ? { top: 50, bottom: 30, left: 24, right: 50 } : { top: 70, bottom: 60, left: 50, right: 70 };
+  const padding: Padding = mobile ? { top: 60, bottom: Math.min(sheetH, 420) + 24, left: 24, right: 50 } : { top: 70, bottom: 60, left: 50, right: 70 };
 
   const selectDay = (d: Day) => {
     if (d.variant && d.variant !== variant) onVariant(d.variant);
@@ -136,9 +185,21 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
     );
 
   return (
-    <div className="route-view">
+    <div className="route-view" style={{ '--sheet-h': sheetH + 'px' } as CSSProperties}>
       <DayStrip trip={trip} variant={variant} selectedDayId={day?.id ?? null} onSelect={selectDay} onVariant={onVariant} lead={modeSwitch} over={over} onGo={onGo} onSelectId={onSelectDay} />
-      <aside className="planner">
+      <aside className={'planner sheet-' + sheet} ref={sheetRef}>
+        <button
+          type="button"
+          className="sheet-handle"
+          onPointerDown={sheetDown}
+          onPointerMove={sheetMove}
+          onPointerUp={sheetUp}
+          onPointerCancel={sheetUp}
+          aria-label={sheet === 'full' ? t('sheet.less') : t('sheet.more')}
+          aria-expanded={sheet !== 'peek'}
+        >
+          <span />
+        </button>
         {day && (
           <DayPanel
             key={day.id}
@@ -189,6 +250,9 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
           filter={filter}
           challenges={trip.challenges}
           onOpenChallenges={() => onGo('challenges')}
+          variant={variant}
+          scope={scope}
+          onOpenStays={() => onGo('stays')}
           onAddPoint={(p, where) => {
             if (!day) return;
             if (where === 'day') update((d) => void addPlaceToDay(d, day.id, { name: p.name, lat: p.lat, lon: p.lon, kind: 'sight' }), t('undo.added', { name: p.name }));
@@ -204,7 +268,15 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
           </span>
         </div>
         <div className="map-tools">
-          <button type="button" className="btn btn-map" onClick={() => setOverviewTick((x) => x + 1)} title={t('map.whole')}>
+          <button
+            type="button"
+            className={'btn btn-map' + (scope === 'trip' ? ' btn-on' : '')}
+            onClick={() => {
+              setScope('trip');
+              setOverviewTick((x) => x + 1);
+            }}
+            title={t('map.wholeHint')}
+          >
             <Icon name="fit" /> <span>{t('map.whole')}</span>
           </button>
           <button type="button" className={'btn btn-map' + (playing ? ' btn-on' : '')} onClick={() => setPlaying((p) => !p)} title={playing ? t('map.stop') : t('map.play')}>
@@ -244,7 +316,6 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
             <span className="legend-item">
               <span className="legend-ferry" /> {t('ferry')}
             </span>
-            <span className="legend-hint">{t('map.clickHint')}</span>
           </div>
         </div>
       </div>

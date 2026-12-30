@@ -140,7 +140,6 @@ const dict = {
   'tl.wayHome': ['Way home', 'Heimweg'],
   'legend.planned': ['On a day', 'Eingeplant'],
   'legend.idea': ['Idea', 'Idee'],
-  'map.clickHint': ['Tip: click the map to add a place there', 'Tipp: Klick auf die Karte fügt dort einen Ort hinzu'],
   'map.addHere': ['Add this spot', 'Diesen Ort hinzufügen'],
   'map.pinName': ['Pinned spot', 'Markierter Ort'],
   'map.addToDay': ['Add to day {n}', 'Zu Tag {n} hinzufügen'],
@@ -654,7 +653,6 @@ const dict = {
   'share.newLinkConfirm': ['The current link stops working for everyone. Then send the new link to the crew. Continue?', 'Der aktuelle Link funktioniert dann für niemanden mehr. Danach den neuen Link an die Crew schicken. Weiter?'],
   'share.leave': ['Use my own plan on this device instead', 'Stattdessen meinen eigenen Plan auf diesem Gerät nutzen'],
   'share.leaveConfirm': ['This device stops showing the shared plan. The plan stays online for the crew, and you can come back with the link. Continue?', 'Dieses Gerät zeigt den gemeinsamen Plan nicht mehr. Der Plan bleibt für die Crew online, und mit dem Link kommst du zurück. Weiter?'],
-  'share.nudge': ['Only you can see this plan so far. Put it online to plan together with the crew.', 'Bisher siehst nur du diesen Plan. Stell ihn online, um mit der Crew gemeinsam zu planen.'],
   'share.nudgeBtn': ['Plan together', 'Gemeinsam planen'],
   'data.shared': [
     'This plan is stored online (Cloudflare, free plan) and as a copy in this browser. Only people with the trip link can open it. Map tiles, routes, place searches and photos come from free OpenStreetMap services and Wikipedia.',
@@ -666,8 +664,6 @@ const dict = {
   'data.resetLabel': ['Started over', 'Neu angefangen'],
 
   // v6: chapters, the board, stays, times, fuel and backups
-  'backup.never': ['This device has not downloaded a backup of the plan yet. A backup keeps riders, days, stays, votes and money in one file.', 'Von diesem Gerät gibt es noch keine Sicherung des Plans. Eine Sicherung enthält Fahrer, Tage, Unterkünfte, Abstimmungen und Geld in einer Datei.'],
-  'backup.old': ['The last backup from this device is {n} days old, and the plan has changed since.', 'Die letzte Sicherung von diesem Gerät ist {n} Tage alt, und der Plan hat sich seitdem geändert.'],
   'board.dragChapter': ['Drag to move the whole chapter', 'Ziehen, um das ganze Kapitel zu verschieben'],
   'board.dragDay': ['Drag to move this day', 'Ziehen, um diesen Tag zu verschieben'],
   'board.dropHere': ['Drop here', 'Hier ablegen'],
@@ -798,6 +794,24 @@ const dict = {
   'wallet.staysLine': ['{done} of {n} stays booked', '{done} von {n} Unterkünften gebucht'],
   'wallet.staysOpen': ['Stays', 'Unterkünfte'],
   'wallet.staysSub': ['Beds are planned and voted on in Stays', 'Betten werden unter Unterkünfte geplant und abgestimmt'],
+  // v6.1: calmer screens
+  'backup.btn': ['Download a backup', 'Sicherung laden'],
+  'backup.neverShort': ['No backup of the plan from this device yet.', 'Von diesem Gerät gibt es noch keine Sicherung des Plans.'],
+  'backup.oldShort': ['Last backup from this device: {n} days ago, the plan has changed since.', 'Letzte Sicherung von diesem Gerät: vor {n} Tagen, der Plan hat sich seitdem geändert.'],
+  'share.nudgeShort': ['Only you can see this plan so far.', 'Bisher siehst nur du diesen Plan.'],
+  'map.stay': ['Stay', 'Unterkunft'],
+  'map.planFrom': ['Plan a day from here:', 'Einen Tag von hier planen:'],
+  'map.openStays': ['Open in Stays', 'In Unterkünfte öffnen'],
+  'map.wholeHint': ['The whole trip, with every idea. Tip: click the map to add a place there.', 'Die ganze Tour, mit allen Ideen. Tipp: Klick auf die Karte fügt dort einen Ort hinzu.'],
+  'note.limit': ['Over {limit} km', 'Über {limit} km'],
+  'note.fuel': ['No fuel stop', 'Kein Tankstopp'],
+  'note.ferry': ['+{min} min ferry', '+{min} Min. Fähre'],
+  'note.routing': ['Working out the route …', 'Route wird berechnet …'],
+  'note.approx': ['Rough route', 'Grobe Route'],
+  'sheet.more': ['Show more of the day', 'Mehr vom Tag zeigen'],
+  'sheet.less': ['Show the map', 'Karte zeigen'],
+  'stay.mapTitle': ['All stays on the map', 'Alle Unterkünfte auf der Karte'],
+  'tab.more': ['More', 'Mehr'],
 } as const satisfies Record<string, readonly [string, string]>;
 
 export type Key = keyof typeof dict;

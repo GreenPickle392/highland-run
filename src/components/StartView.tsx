@@ -21,7 +21,7 @@ import {
 import { useDayRoutes } from '../lib/useRoutes';
 import { FACTS } from '../data/facts';
 import { TravelInfo } from './TravelInfo';
-import { BackupNudge, ShareNudge } from './Share';
+import { Notices } from './Share';
 import { fmtDate, fmtDuration, fmtKm } from '../i18n';
 import { useStore } from '../store';
 import { Icon, Nessie, type IconName } from './Icons';
@@ -130,11 +130,11 @@ export function StartView({ variant, onVariant, onGo, onHelp, onShare }: Props) 
     },
   ];
   const current = steps.findIndex((s) => !s.done);
+  const next = current >= 0 ? steps[current] : null;
 
   return (
     <div className="page start">
-      <ShareNudge onGo={onShare} />
-      <BackupNudge />
+      <Notices onShare={onShare} />
       <section className="hero card">
         <div className="hero-main">
           <div className="kicker">{meRider ? t('start.hello', { name: rn(meRider) }) : t('start.helloAll')}</div>
@@ -189,23 +189,38 @@ export function StartView({ variant, onVariant, onGo, onHelp, onShare }: Props) 
 
       <section>
         <h2 className="section-title">{t('start.next')}</h2>
-        <ol className="steps">
-          {steps.map((s, i) => (
-            <li key={i} className={'step card' + (s.done ? ' done' : '') + (i === current ? ' current' : '')}>
-              <span className="step-num">{s.done ? <Icon name="check" size={16} stroke={3} /> : i + 1}</span>
+        {/* The next step in full, every step as a short checklist next to it. */}
+        <div className={'next-wrap' + (next ? '' : ' all-done')}>
+          {next && (
+            <div className="step-next card">
+              <span className="step-num">{current + 1}</span>
               <div className="step-body">
                 <h3>
-                  <Icon name={s.icon} size={16} /> {s.title}
+                  <Icon name={next.icon} size={18} /> {next.title}
                 </h3>
-                <p className="small step-text">{s.text}</p>
-                <p className={'step-status small' + (s.done ? ' ok' : '') + (s.warn ? ' warn' : '')}>{s.status}</p>
+                <p className="step-text">{next.text}</p>
+                <p className={'step-status small' + (next.warn ? ' warn' : '')}>{next.status}</p>
+                <button type="button" className="btn btn-primary step-cta" onClick={next.go}>
+                  {next.cta} <Icon name={next.down ? 'down' : 'right'} size={14} />
+                </button>
               </div>
-              <button type="button" className={'btn btn-small step-cta' + (i === current ? ' btn-primary' : '')} onClick={s.go}>
-                {s.cta} <Icon name={s.down ? 'down' : 'right'} size={14} />
-              </button>
-            </li>
-          ))}
-        </ol>
+            </div>
+          )}
+          <ol className="step-list card">
+            {steps.map((s, i) => (
+              <li key={i}>
+                <button type="button" className={'step-row' + (s.done ? ' done' : '') + (i === current ? ' current' : '')} onClick={s.go}>
+                  <span className="step-dot">{s.done ? <Icon name="check" size={13} stroke={3} /> : i + 1}</span>
+                  <span className="step-row-text">
+                    <b>{s.title}</b>
+                    <span className={'small ellipsis' + (s.warn ? ' warn' : '') + (s.done ? ' ok' : '')}>{s.status}</span>
+                  </span>
+                  <Icon name={s.down ? 'down' : 'right'} size={14} />
+                </button>
+              </li>
+            ))}
+          </ol>
+        </div>
       </section>
 
       <div className="start-cols">

@@ -10,6 +10,7 @@ import { Icon } from './Icons';
 import { Empty, Stamp, TokenRow, safeUrl } from './ui';
 import { BookingEditor } from './WalletView';
 import type { Tab } from './StartView';
+import { StaysMap } from './StaysMap';
 
 interface Props {
   variant: Variant;
@@ -275,6 +276,12 @@ export function StaysView({ variant, onVariant, onShowDay, onGo }: Props) {
       </section>
 
       <div className="stays-cols">
+        <details className="card stays-map-card" open>
+          <summary>
+            <Icon name="map" size={16} /> {t('stay.mapTitle')}
+          </summary>
+          <StaysMap variant={variant} onPick={(id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })} />
+        </details>
         <div className="stays-list">
           {empty.length > 0 && (
             <section id="stays-open" className="card stays-open">

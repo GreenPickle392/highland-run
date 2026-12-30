@@ -9,7 +9,7 @@ import { nearestTown } from '../lib/geocode';
 import { dayGpx, download, googleMapsDirections, googleMapsNavigate } from '../lib/links';
 import { both, fmtDate, fmtDuration, fmtKm } from '../i18n';
 import { useStore } from '../store';
-import { Icon, kindIcon } from './Icons';
+import { Icon, kindIcon, type IconName } from './Icons';
 import { KmLimitField, PlaceSearch, Stamp } from './ui';
 import { PlacePhoto } from './Photo';
 import { CHALLENGE_ICON } from './ChallengesView';
@@ -114,6 +114,15 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
     if (!noFuel || line.length < 2) return null;
     return line[Math.floor(line.length / 2)];
   }, [route, noFuel]);
+
+  // Everything worth knowing about the day, as one row of small notes; the details open on tap.
+  const [noteOpen, setNoteOpen] = useState<string | null>(null);
+  const notes: { id: string; icon: IconName; tone: 'red' | 'amber' | 'blue' | 'grey'; label: string; detail: boolean }[] = [];
+  if (over && route) notes.push({ id: 'limit', icon: 'warn', tone: 'red', label: t('note.limit', { limit: kmLimit(trip) }), detail: true });
+  if (noFuel) notes.push({ id: 'fuel', icon: 'fuel', tone: 'amber', label: t('note.fuel'), detail: true });
+  if (route && route.ferryMin > 0) notes.push({ id: 'ferry', icon: 'ferry', tone: 'blue', label: t('note.ferry', { min: Math.round(route.ferryMin) }), detail: false });
+  if (route?.pending) notes.push({ id: 'pending', icon: 'route', tone: 'grey', label: t('note.routing'), detail: false });
+  else if (route?.approx) notes.push({ id: 'approx', icon: 'warn', tone: 'amber', label: t('note.approx'), detail: true });
 
   // Reordering by dragging the handle (or with the arrow keys on it).
   const dropIndex = (e: DragEvent<HTMLLIElement>, i: number) => {
@@ -254,50 +263,58 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
           </div>
         )}
 
-        {over && route && (
-          <div className="note note-limit">
-            <p className="limit-text">
-              <Icon name="warn" size={16} /> {t('limit.over', { km: fmtKm(route.km, lang, !!route.approx), limit: kmLimit(trip) })}
-            </p>
-            <div className="limit-actions">
-              {parts > 1 && (
-                <button type="button" className="btn btn-small" onClick={split}>
-                  <Icon name="split" size={15} /> {t('limit.split', { n: parts, km: fmtKm(route.km / parts, lang, true) })}
+        {notes.length > 0 && (
+          <div className="day-notes">
+            <div className="day-notes-row">
+              {notes.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  className={'dnote dnote-' + n.tone + (noteOpen === n.id ? ' on' : '')}
+                  onClick={() => n.detail && setNoteOpen(noteOpen === n.id ? null : n.id)}
+                  aria-expanded={n.detail ? noteOpen === n.id : undefined}
+                  disabled={!n.detail}
+                >
+                  <Icon name={n.icon} size={14} /> {n.label}
+                  {n.detail && <Icon name={noteOpen === n.id ? 'up' : 'down'} size={12} />}
                 </button>
-              )}
-              <button type="button" className="link-btn small" onClick={() => setLimitEdit((v) => !v)} aria-expanded={limitEdit}>
-                {t('limit.change')}
-              </button>
+              ))}
             </div>
-            {limitEdit && <KmLimitField compact />}
-            <p className="small muted">{firstDay ? t('limit.firstDay') : t('limit.splitHint')}</p>
-          </div>
-        )}
-        {route && route.ferryMin > 0 && (
-          <div className="note note-ferry">
-            <Icon name="ferry" size={16} /> {t('day.ferryIncl', { min: Math.round(route.ferryMin) })}
-          </div>
-        )}
-        {noFuel && route && (
-          <div className="note note-fuel">
-            <Icon name="fuel" size={16} />
-            <span>
-              {t('fuel.none', { km: fmtKm(route.km, lang), half: Math.round(route.km / 2) })}{' '}
-              {fuelAt && (
-                <a href={`https://www.google.com/maps/search/petrol+station/@${fuelAt[1].toFixed(4)},${fuelAt[0].toFixed(4)},11z`} target="_blank" rel="noreferrer">
-                  {t('fuel.find')}
-                </a>
-              )}
-            </span>
-          </div>
-        )}
-        {route?.pending && <div className="note">{t('day.routing')}</div>}
-        {route?.approx && !route.pending && (
-          <div className="note note-warn">
-            {t('day.approx')}{' '}
-            <button type="button" className="link-btn" onClick={() => route.parts.forEach((p) => p.approx && forgetRoute(p.key))}>
-              {t('retry')}
-            </button>
+            {noteOpen === 'limit' && over && route && (
+              <div className="dnote-detail dnote-detail-red">
+                <p className="limit-text">{t('limit.over', { km: fmtKm(route.km, lang, !!route.approx), limit: kmLimit(trip) })}</p>
+                <div className="limit-actions">
+                  {parts > 1 && (
+                    <button type="button" className="btn btn-small" onClick={split}>
+                      <Icon name="split" size={15} /> {t('limit.split', { n: parts, km: fmtKm(route.km / parts, lang, true) })}
+                    </button>
+                  )}
+                  <button type="button" className="link-btn small" onClick={() => setLimitEdit((v) => !v)} aria-expanded={limitEdit}>
+                    {t('limit.change')}
+                  </button>
+                </div>
+                {limitEdit && <KmLimitField compact />}
+                <p className="small muted">{firstDay ? t('limit.firstDay') : t('limit.splitHint')}</p>
+              </div>
+            )}
+            {noteOpen === 'fuel' && noFuel && route && (
+              <div className="dnote-detail">
+                {t('fuel.none', { km: fmtKm(route.km, lang), half: Math.round(route.km / 2) })}{' '}
+                {fuelAt && (
+                  <a href={`https://www.google.com/maps/search/petrol+station/@${fuelAt[1].toFixed(4)},${fuelAt[0].toFixed(4)},11z`} target="_blank" rel="noreferrer">
+                    {t('fuel.find')}
+                  </a>
+                )}
+              </div>
+            )}
+            {noteOpen === 'approx' && route?.approx && (
+              <div className="dnote-detail">
+                {t('day.approx')}{' '}
+                <button type="button" className="link-btn" onClick={() => route.parts.forEach((p) => p.approx && forgetRoute(p.key))}>
+                  {t('retry')}
+                </button>
+              </div>
+            )}
           </div>
         )}
 
