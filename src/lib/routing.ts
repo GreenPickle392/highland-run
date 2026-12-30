@@ -184,3 +184,40 @@ export function ferryLeg(a: Pt, b: Pt): RouteResult {
   const km = haversineKm(a, b);
   return { coords: [[a.lon, a.lat], [b.lon, b.lat]], km, min: Math.max(30, (km / 30) * 60) };
 }
+
+/**
+ * Riding minutes from each source to each target (the router's time, without the group pace), or null where no
+ * road was found. Valhalla's motorcycle profile first; gaps are filled from the OSRM demo server.
+ */
+export async function rideMatrix(sources: Pt[], targets: Pt[], signal?: AbortSignal): Promise<(number | null)[][]> {
+  const out: (number | null)[][] = sources.map(() => targets.map(() => null));
+  const at = (p: Pt) => ({ lat: +p.lat.toFixed(5), lon: +p.lon.toFixed(5) });
+  try {
+    const json = JSON.stringify({ sources: sources.map(at), targets: targets.map(at), costing: 'motorcycle' });
+    const r = await fetch(VALHALLA.replace(/\/route$/, '/sources_to_targets') + '?json=' + encodeURIComponent(json), { signal });
+    if (r.ok) {
+      const j = (await r.json()) as { sources_to_targets: unknown };
+      type Cell = { from_index: number; to_index: number; time: number | null };
+      for (const c of ([j.sources_to_targets].flat(2) as Cell[]))
+        if (c && typeof c.time === 'number' && out[c.from_index]) out[c.from_index][c.to_index] = c.time / 60;
+    }
+  } catch (e) {
+    if (signal?.aborted) throw e;
+  }
+  if (!out.some((row) => row.includes(null))) return out;
+  try {
+    const pts = [...sources, ...targets].map((p) => p.lon.toFixed(5) + ',' + p.lat.toFixed(5)).join(';');
+    const src = sources.map((_, i) => i).join(';');
+    const dst = targets.map((_, i) => i + sources.length).join(';');
+    const r = await fetch(OSRM.replace('/route/', '/table/') + pts + `?sources=${src}&destinations=${dst}&annotations=duration`, { signal });
+    if (r.ok) {
+      const j = (await r.json()) as { durations?: (number | null)[][] };
+      j.durations?.forEach((row, i) => row.forEach((v, k) => {
+        if (out[i]?.[k] === null && typeof v === 'number') out[i][k] = v / 60;
+      }));
+    }
+  } catch (e) {
+    if (signal?.aborted) throw e;
+  }
+  return out;
+}

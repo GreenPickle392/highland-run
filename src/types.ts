@@ -121,9 +121,11 @@ export interface Booking {
   link?: string;
   /** Stays: the rider who booked it */
   bookedBy?: string;
-  /** Stays: where it is (directions, and where new days there start and end) */
+  /** Stays: where it is (directions, the map markers); found with the address search or taken from the booked option */
   lat?: number;
   lon?: number;
+  /** Stays: the address picked in the search, as shown */
+  address?: string;
   /** Stays: places the crew is choosing between, with votes */
   options?: StayOption[];
 }
@@ -137,6 +139,10 @@ export interface StayOption {
   price?: number;
   currency: Currency;
   note?: string;
+  /** Where it is, found with the address search (OpenStreetMap): shown on the stay's map with the ride times */
+  lat?: number;
+  lon?: number;
+  address?: string;
   /** Rider ids */
   votes: string[];
 }

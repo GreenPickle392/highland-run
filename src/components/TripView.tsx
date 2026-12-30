@@ -127,7 +127,8 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
     return c;
   }, [trip, planDayIds, filter.tag]);
   const placedChallenges = trip.challenges.filter((c) => c.lat !== undefined).length;
-  const filtered = JSON.stringify(filter) !== JSON.stringify(DEFAULT_FILTER);
+  // The names are a button of their own, not part of the filter.
+  const filtered = JSON.stringify({ ...filter, names: false }) !== JSON.stringify(DEFAULT_FILTER);
 
   const over = useMemo(() => new Set(trip.days.filter((d) => !d.noRiding && !routes[d.id]?.pending && isOverLimit(trip, routes[d.id]?.km)).map((d) => d.id)), [trip, routes]);
 
@@ -286,8 +287,17 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
           >
             <Icon name="fit" /> <span>{t('map.whole')}</span>
           </button>
-          <button type="button" className={'btn btn-map' + (playing ? ' btn-on' : '')} onClick={() => setPlaying((p) => !p)} title={playing ? t('map.stop') : t('map.play')}>
+          <button type="button" className={'btn btn-map btn-play' + (playing ? ' btn-on' : '')} onClick={() => setPlaying((p) => !p)} title={playing ? t('map.stop') : t('map.play')}>
             <Icon name={playing ? 'pause' : 'play'} /> <span>{playing ? t('map.stop') : t('map.play')}</span>
+          </button>
+          <button
+            type="button"
+            className={'btn btn-map btn-names' + (filter.names ? ' btn-on' : '')}
+            aria-pressed={filter.names}
+            onClick={() => setFilter({ ...filter, names: !filter.names })}
+            title={t(filter.names ? 'map.namesHide' : 'map.namesShow')}
+          >
+            <Icon name="tag" /> <span>{t('map.names')}</span>
           </button>
           <button type="button" className={'btn btn-map btn-filter' + (filterOpen ? ' btn-on' : '') + (filtered ? ' filtered' : '')} onClick={() => setFilterOpen((o) => !o)} aria-expanded={filterOpen} title={t('mapf.title')}>
             <Icon name="filter" /> <span>{t('mapf.button')}</span>
@@ -316,7 +326,7 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
               ))}
             </select>
             {filtered && (
-              <button type="button" className="link-btn small" onClick={() => setFilter(DEFAULT_FILTER)}>
+              <button type="button" className="link-btn small" onClick={() => setFilter({ ...DEFAULT_FILTER, names: filter.names })}>
                 {t('mapf.reset')}
               </button>
             )}

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Map as MLMap, Marker, NavigationControl, Popup, ScaleControl, type GeoJSONSource, type LngLatBoundsLike } from 'maplibre-gl';
-import { STYLE, escapeHtml, firstSymbolLayer, recolor, stayPin, stayPoint, toneOf } from './mapKit';
+import { HOUSE, STYLE, escapeHtml, firstSymbolLayer, recolor, stayPin, stayPoint, toneOf } from './mapKit';
 import { stayRuns, stays } from '../lib/stays';
-import type { Challenge, Chapter, Crossing, Day, Quest, Variant } from '../types';
+import { PACE, haversineKm, routeStops, segmentKey } from '../lib/routing';
+import type { Challenge, Chapter, Crossing, Day, Quest, RouteResult, Variant } from '../types';
 import type { DayRoute } from '../lib/useRoutes';
 import { addCostKm, dayNumber, distanceToLineKm, isOverLimit, kmLimit, mapCategory } from '../lib/plan';
-import { fmtDate, fmtKm } from '../i18n';
+import { fmtDate, fmtDuration, fmtKm } from '../i18n';
 import type { MapFilter } from '../lib/mapFilter';
 import { getWiki, photoRef, requestWiki } from '../lib/wiki';
 import { useStore } from '../store';
@@ -60,6 +61,30 @@ export type QuestAction = 'plan' | 'skip' | 'restore' | 'main' | 'side';
 
 type LngLat = [number, number];
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+/** Rides from a base to a place, once per pair. */
+const rideCache = new Map<string, RouteResult>();
+
+/** Which names win when flags would overlap: the day's stops first, then main quests, side quests, ideas. */
+const NAME_RANK: Record<string, number> = { stop: 0, main: 1, side: 2, idea: 3, skipped: 4 };
+
+/** A rounded flag for the names, stretchable around the text (drawn at twice the size for sharp screens). */
+function flagImage(stroke: string): { width: number; height: number; data: Uint8ClampedArray } {
+  const W = 40;
+  const H = 32;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#ffffff';
+  g.strokeStyle = stroke;
+  g.lineWidth = 3;
+  g.beginPath();
+  g.roundRect(1.5, 1.5, W - 3, H - 3, 10);
+  g.fill();
+  g.stroke();
+  return { width: W, height: H, data: g.getImageData(0, 0, W, H).data };
+}
 
 function boundsOf(coords: LngLat[]): LngLatBoundsLike | null {
   if (!coords.length) return null;
@@ -136,8 +161,92 @@ export function MapView(p: Props) {
   const stayMarkers = useRef<Marker[]>([]);
   const clickPopup = useRef<Popup | null>(null);
   const playingRef = useRef(false);
-  const latest = useRef({ p, t, lang, trip });
-  latest.current = { p, t, lang, trip };
+  const latest = useRef({ p, t, tx, lang, trip });
+  latest.current = { p, t, tx, lang, trip };
+  /** The name flags of what the map shows: the selected day's stops and the quest stars. */
+  const names = useRef<{ stops: GeoJSON.Feature[]; quests: GeoJSON.Feature[] }>({ stops: [], quests: [] });
+  const pushNames = () => {
+    const src = mapRef.current?.getSource('hr-names') as GeoJSONSource | undefined;
+    src?.setData({ type: 'FeatureCollection', features: [...names.current.stops, ...names.current.quests] });
+  };
+  /** The base that rides are measured from: the last house clicked, else where the selected day starts. */
+  const fromStay = useRef<string | null>(null);
+  const rideOwner = useRef<Popup | null>(null);
+
+  /**
+   * A popup whose content grew (photo, ride time): place it again for its new size and, when it still sticks out
+   * of the map (or under the toolbar or the day panel on a phone), slide the map just enough to show it whole.
+   */
+  const replace = (popup: Popup) => {
+    const map = mapRef.current;
+    if (!map || !popup.isOpen()) return;
+    popup.setLngLat(popup.getLngLat());
+    const box = map.getContainer().getBoundingClientRect();
+    const r = popup.getElement().getBoundingClientRect();
+    const pad = latest.current.p.padding;
+    const top = box.top + Math.min(pad.top, 70);
+    const bottom = box.bottom - Math.min(pad.bottom, box.height / 2);
+    let dy = r.bottom > bottom ? r.bottom - bottom + 8 : 0;
+    if (r.top - dy < top) dy = r.top - top - 8; // taller than the room: its top (photo, name) wins
+    let dx = r.right > box.right - 8 ? r.right - box.right + 8 : 0;
+    if (r.left - dx < box.left + 8) dx = r.left - box.left - 8;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) map.panBy([dx, dy], { duration: 250 });
+  };
+
+  const rideStart = () => {
+    const { p: cur, trip: tp, tx: txx } = latest.current;
+    const ids = cur.days.map((d) => d.id);
+    const all = stays(tp);
+    const prev = ids[ids.indexOf(cur.selectedDayId ?? '') - 1];
+    const b = all.find((x) => x.id === fromStay.current) ?? (prev ? all.find((x) => x.dayIds?.includes(prev)) : undefined);
+    const at = b && stayPoint(b, cur.days);
+    if (b && at) return { name: txx(b.title), ...at };
+    const first = cur.days.find((d) => d.id === cur.selectedDayId)?.stops[0];
+    return first ? { name: txx(first.name), lat: first.lat, lon: first.lon } : null;
+  };
+  const drawRide = (coords: LngLat[] | null) => {
+    const src = mapRef.current?.getSource('hr-ride') as GeoJSONSource | undefined;
+    src?.setData(coords ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } } : EMPTY);
+  };
+  /** In a place's popup: how long the ride from the base is, and that road drawn on the map while the popup is open. */
+  const showRide = (node: HTMLElement, pt: { lat: number; lon: number }, popup: Popup) => {
+    const a = rideStart();
+    let el = node.querySelector<HTMLElement>('.pop-ride');
+    if (!a || haversineKm(a, pt) < 0.3) {
+      el?.remove();
+      return;
+    }
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'pop-ride';
+      node.insertBefore(el, node.querySelector('.pop-actions'));
+    }
+    const box = el;
+    const { t: tr, lang: lg } = latest.current;
+    const fill = (r?: RouteResult) =>
+      (box.innerHTML = `${HOUSE}<span>${escapeHtml(tr('map.fromBase', { place: a.name }))} <b>${r ? escapeHtml(`${r.approx ? '≈ ' : ''}${fmtDuration(r.min * PACE, lg)} · ${fmtKm(r.km, lg)}`) : '…'}</b></span>`);
+    rideOwner.current = popup;
+    const key = segmentKey([a, pt]);
+    const known = rideCache.get(key);
+    fill(known);
+    replace(popup);
+    if (known) return drawRide(known.coords);
+    drawRide(null);
+    routeStops([a, pt])
+      .then((r) => {
+        rideCache.set(key, r);
+        if (rideOwner.current !== popup || !popup.isOpen()) return;
+        fill(r);
+        replace(popup);
+        drawRide(r.coords);
+      })
+      .catch(() => box.remove());
+  };
+  const hideRide = (popup: Popup) => {
+    if (rideOwner.current !== popup) return;
+    rideOwner.current = null;
+    drawRide(null);
+  };
 
   /** What adding a place to the selected day would do: extra km (rough) and the day's length before and after. */
   const estimate = (pt: { lat: number; lon: number }) => {
@@ -212,6 +321,36 @@ export function MapView(p: Props) {
         { id: 'hr-sel-ferry', type: 'line', source: 'hr-sel', filter: ['==', ['get', 'kind'], 'ferry'], paint: { 'line-color': '#FFF9EE', 'line-width': 3, 'line-dasharray': [1, 1.6] } },
         before,
       );
+      // The ride from the base to a place, while its popup is open.
+      map.addSource('hr-ride', { type: 'geojson', data: EMPTY });
+      map.addLayer({ id: 'hr-ride-casing', type: 'line', source: 'hr-ride', paint: { 'line-color': '#14213D', 'line-width': 7 }, layout: { 'line-cap': 'round', 'line-join': 'round' } }, before);
+      map.addLayer({ id: 'hr-ride', type: 'line', source: 'hr-ride', paint: { 'line-color': '#E3A21A', 'line-width': 3.5, 'line-dasharray': [1.6, 1.2] }, layout: { 'line-join': 'round' } }, before);
+      // Name flags (the "Names" button): overlapping ones wait until you zoom in.
+      map.addImage('hr-flag', flagImage('#14213D'), { pixelRatio: 2, stretchX: [[12, 28]], stretchY: [[12, 20]], content: [8, 6, 32, 26] });
+      map.addImage('hr-flag-main', flagImage('#E3A21A'), { pixelRatio: 2, stretchX: [[12, 28]], stretchY: [[12, 20]], content: [8, 6, 32, 26] });
+      map.addSource('hr-names', { type: 'geojson', data: EMPTY });
+      map.addLayer({
+        id: 'hr-names',
+        type: 'symbol',
+        source: 'hr-names',
+        layout: {
+          visibility: latest.current.p.filter.names ? 'visible' : 'none',
+          'text-field': ['get', 'name'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 12,
+          'text-max-width': 12,
+          'text-variable-anchor': ['left', 'right', 'bottom', 'top'],
+          'text-radial-offset': 1.6,
+          'text-justify': 'auto',
+          'text-padding': 3,
+          'icon-image': ['case', ['==', ['get', 'rank'], 1], 'hr-flag-main', 'hr-flag'],
+          'icon-text-fit': 'both',
+          'icon-text-fit-padding': [2, 3, 1, 3],
+          'symbol-sort-key': ['get', 'rank'],
+        },
+        paint: { 'text-color': '#14213D' },
+      });
+      pushNames();
       map.on('mouseenter', 'hr-all-hit', () => (map.getCanvas().style.cursor = 'pointer'));
       map.on('mouseleave', 'hr-all-hit', () => (map.getCanvas().style.cursor = ''));
       setReady(true);
@@ -295,6 +434,8 @@ export function MapView(p: Props) {
     if (!map || !ready) return;
     markers.current.forEach((m) => m.remove());
     markers.current = [];
+    names.current.stops = [];
+    pushNames();
     const day = p.days.find((d) => d.id === p.selectedDayId);
     if (!day) return;
     const color = p.chapters.find((c) => c.id === day.chapterId)?.color ?? '#14213D';
@@ -315,8 +456,16 @@ export function MapView(p: Props) {
         removable ? [{ label: t('map.takeOut', { n: p.selectedDayNum }), onClick: () => latest.current.p.onRemoveStop(s.id) }] : [],
       );
       const popup = new Popup({ offset: 18, closeButton: false, className: 'hr-popup', maxWidth: '260px' }).setDOMContent(node);
+      if (s.kind !== 'base') {
+        popup.on('open', () => showRide(node, s, popup));
+        popup.on('close', () => hideRide(popup));
+        // The base has its house with the name already.
+        names.current.stops.push({ type: 'Feature', properties: { name: tx(s.name), rank: NAME_RANK.stop }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } });
+      }
       markers.current.push(new Marker({ element: el }).setLngLat([s.lon, s.lat]).setPopup(popup).addTo(map));
     });
+    pushNames();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, p.days, p.selectedDayId, p.selectedDayNum, p.chapters, tx, t]);
 
   // Quest stars: main quests, side quests on the route, and ideas you can add with one click.
@@ -325,6 +474,7 @@ export function MapView(p: Props) {
     if (!map || !ready) return;
     questMarkers.current.forEach((m) => m.remove());
     questMarkers.current = [];
+    names.current.quests = [];
     const planDayIds = new Set(p.days.map((d) => d.id));
     const dayOfQuest = new Map<string, string>();
     for (const d of trip.days) for (const s of d.stops) if (s.questId) dayOfQuest.set(s.questId, d.id);
@@ -364,19 +514,25 @@ export function MapView(p: Props) {
       const node = popupNode(head, buttons, () => kmInfo(q));
       const popup = new Popup({ offset: 16, className: 'hr-popup', maxWidth: '260px' }).setDOMContent(node);
       // The photo comes from the Wikipedia cache (loaded in the background for all places).
+      popup.on('close', () => hideRide(popup));
       popup.on('open', () => {
         node.refresh();
+        showRide(node, q, popup);
         const info = getWiki(photoRef(q.wiki));
         if (info?.thumb && !node.querySelector('.pop-photo')) {
           const img = document.createElement('img');
           img.className = 'pop-photo';
-          img.src = info.thumb;
           img.alt = '';
+          img.addEventListener('load', () => replace(popup));
+          img.src = info.thumb;
           node.prepend(img);
+          replace(popup);
         }
       });
       questMarkers.current.push(new Marker({ element: el }).setLngLat([q.lon, q.lat]).setPopup(popup).addTo(map));
+      names.current.quests.push({ type: 'Feature', properties: { name: tx(q.name), rank: NAME_RANK[cat] ?? 3 }, geometry: { type: 'Point', coordinates: [q.lon, q.lat] } });
     }
+    pushNames();
     requestWiki(p.quests.map((q) => photoRef(q.wiki) ?? '').filter(Boolean));
   }, [ready, trip, p.quests, p.days, p.routes, p.selectedDayId, p.selectedDayNum, p.filter, p.scope, t, tx]);
 
@@ -397,7 +553,7 @@ export function MapView(p: Props) {
       // The days that start at this stay: the day after each of its nights.
       const from = ids.map((id, i) => (b.dayIds!.includes(id) && ids[i + 1] ? ids[i + 1] : null)).filter((x): x is string => !!x);
       const status = t(('status.' + b.status) as 'status.open');
-      const head = `<div class="small muted">${escapeHtml(t('map.stay'))} · ${escapeHtml(nightsN === 1 ? t('booking.night') : t('booking.nights', { n: nightsN }))} · ${escapeHtml(when)}</div><b>${escapeHtml(tx(b.title))}</b><div class="pop-status pop-status-${toneOf(b)}">${escapeHtml(status)}</div>${from.length ? `<div class="small pop-from">${escapeHtml(t('map.planFrom'))}</div>` : ''}`;
+      const head = `<div class="small muted">${escapeHtml(t('map.stay'))} · ${escapeHtml(nightsN === 1 ? t('booking.night') : t('booking.nights', { n: nightsN }))} · ${escapeHtml(when)}</div><b>${escapeHtml(tx(b.title))}</b><div class="pop-status pop-status-${toneOf(b)}">${escapeHtml(status)}</div><div class="small pop-hint">${escapeHtml(t('map.fromHere'))}</div>${from.length ? `<div class="small pop-from">${escapeHtml(t('map.planFrom'))}</div>` : ''}`;
       const popup = new Popup({ offset: [0, -40], className: 'hr-popup', maxWidth: '280px' });
       const node = popupNode(head, [
         ...from.map((id) => ({
@@ -412,6 +568,8 @@ export function MapView(p: Props) {
       ]);
       popup.setDOMContent(node);
       const el = stayPin(tx(b.title), toneOf(b), `${t('map.stay')}: ${tx(b.title)}`);
+      // Click a house, then a place: the ride is measured from this stay.
+      el.addEventListener('click', () => (fromStay.current = b.id));
       // Pinned at its corner, so the label runs to the right and the pointer marks the spot above the stop's pin.
       stayMarkers.current.push(new Marker({ element: el, anchor: 'bottom-left', offset: [-19, -16] }).setLngLat([at.lon, at.lat]).setPopup(popup).addTo(map));
     }
@@ -437,6 +595,17 @@ export function MapView(p: Props) {
       challengeMarkers.current.push(new Marker({ element: el }).setLngLat([c.lon, c.lat]).setPopup(popup).addTo(map));
     }
   }, [ready, p.challenges, p.filter.challenges, t, tx]);
+
+  // Name flags on and off.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map && ready && map.getLayer('hr-names')) map.setLayoutProperty('hr-names', 'visibility', p.filter.names ? 'visible' : 'none');
+  }, [ready, p.filter.names]);
+
+  // A new day measures from its own base again.
+  useEffect(() => {
+    fromStay.current = null;
+  }, [p.selectedDayId]);
 
   // The other days' routes can be hidden to see the places better.
   useEffect(() => {

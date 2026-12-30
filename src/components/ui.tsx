@@ -106,7 +106,9 @@ export function PlaceSearch({ onPick, placeholder, autoFocus }: { onPick: (p: Pl
           (j.features as F[]).map((f) => {
             const p = f.properties;
             const sub = [p.city || p.county || p.state, p.country].filter((x) => x && x !== p.name).join(', ');
-            return { name: p.name || p.street || q, sub, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] };
+            // An address has no name of its own: "Station Road 5" then.
+            const street = p.street ? (p.housenumber ? `${p.street} ${p.housenumber}` : p.street) : '';
+            return { name: p.name || street || q, sub, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] };
           }),
         );
         setState('idle');

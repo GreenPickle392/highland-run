@@ -1,16 +1,18 @@
-import { useState, type CSSProperties } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import type { Booking, Currency, Variant } from '../types';
 import { bookingEur, toEur } from '../lib/money';
 import { planDays, variantPoll } from '../lib/plan';
-import { addOption, addStay, bookOption, deleteStay, leadingOption, nightPlace, nights, removeOption, setNightStay, stayRuns, stays, voteOption, type Night } from '../lib/stays';
+import { addOption, addStay, bookOption, daysFromStay, deleteStay, leadingOption, nightPlace, nights, removeOption, setNightStay, setSpot, sightsOf, stayRuns, stays, voteOption, type Night, type Spot } from '../lib/stays';
+import { useRideTimes } from '../lib/useRideTimes';
 import { googleMapsNavigate } from '../lib/links';
-import { fmtDate, fmtMoney } from '../i18n';
+import { fmtDate, fmtDuration, fmtMoney } from '../i18n';
 import { useStore } from '../store';
 import { Icon } from './Icons';
-import { Empty, Stamp, TokenRow, safeUrl } from './ui';
+import { Empty, PlaceSearch, Stamp, TokenRow, safeUrl } from './ui';
 import { BookingEditor } from './WalletView';
 import type { Tab } from './StartView';
 import { StaysMap } from './StaysMap';
+import { StayOptionsMap, type Candidate } from './StayOptionsMap';
 
 interface Props {
   variant: Variant;
@@ -23,7 +25,7 @@ const COLORS = ['#2F7D4F', '#7B4FA0', '#0065BD', '#B85C0E', '#0E7C7C', '#AD1457'
 
 /** Where we sleep: every night of the plan, the stays with their booking, and the places the crew votes on. */
 export function StaysView({ variant, onVariant, onShowDay, onGo }: Props) {
-  const { trip, update, me, t, tx, lang, rn } = useStore();
+  const { trip, update, t, tx, lang, rn } = useStore();
   const [editing, setEditing] = useState<Booking | null>(null);
   const list = nights(trip, variant);
   const real = list.filter((n) => n.kind !== 'home');
@@ -97,48 +99,9 @@ export function StaysView({ variant, onVariant, onShowDay, onGo }: Props) {
   const card = (b: Booking) => {
     const c = cost(b);
     const by = trip.riders.find((r) => r.id === b.bookedBy);
-    const lead = leadingOption(b);
     const opts = b.options ?? [];
     const where = b.lat !== undefined && b.lon !== undefined ? googleMapsNavigate({ lat: b.lat, lon: b.lon }) : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(tx(b.title))}`;
-    const optionList = (
-      <ul className="sopts">
-        {opts.map((o) => {
-          const mine = !!me && o.votes.includes(me);
-          const each = o.price ? toEur(o.price, o.currency, trip.gbpToEur) / riders : 0;
-          return (
-            <li key={o.id} className={'sopt' + (lead?.id === o.id ? ' lead' : '')}>
-              <div className="sopt-main">
-                <b>{safeUrl(o.link) ? <a href={safeUrl(o.link)} target="_blank" rel="noreferrer">{o.name}</a> : o.name}</b>
-                {lead?.id === o.id && <span className="move-tag">{t('stay.leading')}</span>}
-                <span className="small muted">
-                  {o.price ? `${fmtMoney(o.price, o.currency, lang)} · ≈ ${eur(each)} ${t('stay.each')}` : t('stay.noPrice')}
-                  {o.note ? ` · ${o.note}` : ''}
-                </span>
-              </div>
-              <div className="sopt-votes">
-                <TokenRow riders={trip.riders} ids={o.votes} size={20} max={5} />
-                <span className="small">{t('stay.votes', { n: o.votes.length })}</span>
-              </div>
-              <div className="sopt-actions">
-                {me && (
-                  <button type="button" className={'btn btn-small' + (mine ? ' btn-on' : '')} aria-pressed={mine} onClick={() => update((d) => voteOption(d, b.id, o.id, me))}>
-                    <Icon name={mine ? 'check' : 'heart'} size={14} /> {mine ? t('stay.myVote') : t('stay.vote')}
-                  </button>
-                )}
-                {b.status !== 'booked' && (
-                  <button type="button" className="btn btn-small" onClick={() => update((d) => bookOption(d, b.id, o.id, me), t('undo.stayBooked', { name: o.name }))}>
-                    <Icon name="check" size={14} /> {t('stay.iBooked')}
-                  </button>
-                )}
-                <button type="button" className="icon-btn icon-btn-small danger" onClick={() => update((d) => removeOption(d, b.id, o.id), t('undo.removed', { name: o.name }))} aria-label={t('edit.remove', { name: o.name })}>
-                  <Icon name="x" size={13} stroke={2.6} />
-                </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    );
+    const optionList = <Options b={b} variant={variant} color={color(b)} withMap={b.status !== 'booked'} />;
     return (
       <article key={b.id} id={'stay-' + b.id} className={'stay card stay-' + b.status} style={{ '--c': color(b) } as CSSProperties}>
         <header className="stay-head">
@@ -148,6 +111,12 @@ export function StaysView({ variant, onVariant, onShowDay, onGo }: Props) {
             </div>
             <h3>{tx(b.title)}</h3>
             {b.detail && <div className="small muted">{tx(b.detail)}</div>}
+            <SpotField
+              address={b.address}
+              hint={t('stay.spotHint')}
+              onPick={(sp) => update((d) => setSpot(d, b.id, null, sp))}
+              onClear={() => update((d) => setSpot(d, b.id, null, null))}
+            />
           </div>
           <div className="stay-stamp">
             <Stamp status={b.status} />
@@ -364,6 +333,172 @@ export function StaysView({ variant, onVariant, onShowDay, onGo }: Props) {
   );
 }
 
+const letterOf = (i: number) => String.fromCharCode(65 + (i % 26));
+
+/** "3–6" for days in a row, "3, 5" otherwise. */
+const rangeText = (nums: number[]) => (nums.every((n, i) => i === 0 || n === nums[i - 1] + 1) && nums.length > 1 ? `${nums[0]}–${nums[nums.length - 1]}` : nums.join(', '));
+
+/** Scrolls to an option of the list and lights it up for a moment. */
+function showOption(id: string) {
+  const el = document.getElementById('opt-' + id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.remove('flash');
+  void el.offsetWidth;
+  el.classList.add('flash');
+}
+
+/**
+ * The places the crew is choosing between for one stay: votes, where each one is, how long the rides from there are
+ * to the stops of the days that start at the stay, and a map with all of it.
+ */
+function Options({ b, variant, color, withMap }: { b: Booking; variant: Variant; color: string; withMap: boolean }) {
+  const { trip, update, me, t, tx, lang } = useStore();
+  const riders = trip.riders.length || 1;
+  const eur = (x: number) => fmtMoney(x, 'EUR', lang);
+  const lead = leadingOption(b);
+  const opts = useMemo(() => b.options ?? [], [b.options]);
+  const planned = useMemo(() => planDays(trip, variant), [trip, variant]);
+  const from = useMemo(() => daysFromStay(trip, b, variant), [trip, b, variant]);
+  const sights = useMemo(() => sightsOf(from).slice(0, 40), [from]);
+  const mainIds = useMemo(() => new Set(trip.quests.filter((q) => q.kind === 'main').map((q) => q.id)), [trip.quests]);
+  const candidates = useMemo<Candidate[]>(
+    () => opts.flatMap((o, i) => (o.lat !== undefined && o.lon !== undefined ? [{ id: o.id, letter: letterOf(i), name: o.name, lat: o.lat, lon: o.lon }] : [])),
+    [opts],
+  );
+  const times = useRideTimes(candidates, sights);
+  const nums = from.map((d) => planned.indexOf(d) + 1).filter((n) => n > 0);
+  const daysText = nums.length === 1 ? t('stay.dayOne', { n: nums[0] }) : t('stay.dayMany', { range: rangeText(nums) });
+
+  // Average and longest ride from each option to the stops of those days.
+  const stats = new Map<string, { avg: number; far: number; place: string; n: number }>();
+  candidates.forEach((c, i) => {
+    let sum = 0;
+    let n = 0;
+    let far = -1;
+    let place = '';
+    (times?.[i] ?? []).forEach((v, k) => {
+      if (v === null) return;
+      sum += v;
+      n++;
+      if (v > far) {
+        far = v;
+        place = tx(sights[k].name);
+      }
+    });
+    if (n) stats.set(c.id, { avg: sum / n, far, place, n });
+  });
+  const best = stats.size > 1 ? [...stats].sort((x, y) => x[1].avg - y[1].avg)[0][0] : null;
+
+  if (!opts.length) return null;
+  return (
+    <>
+      {withMap && candidates.length > 0 && (
+        <div className="so-wrap">
+          <div className="small so-cap">{sights.length ? t('stay.optionsMap', { days: daysText }) : null}</div>
+          <StayOptionsMap stay={b} color={color} candidates={candidates} sights={sights} mainIds={mainIds} onPick={showOption} />
+        </div>
+      )}
+      {withMap && candidates.length === 0 && sights.length > 0 && <div className="small muted">{t('stay.ridesNone', { days: daysText })}</div>}
+      <ul className="sopts" style={{ '--c': color } as CSSProperties}>
+        {opts.map((o, i) => {
+          const mine = !!me && o.votes.includes(me);
+          const each = o.price ? toEur(o.price, o.currency, trip.gbpToEur) / riders : 0;
+          const placed = o.lat !== undefined && o.lon !== undefined;
+          const st = stats.get(o.id);
+          return (
+            <li key={o.id} id={'opt-' + o.id} className={'sopt' + (lead?.id === o.id ? ' lead' : '')}>
+              <div className="sopt-main">
+                <span className={'sopt-letter' + (placed ? ' on' : '')}>{letterOf(i)}</span>
+                <b>{safeUrl(o.link) ? <a href={safeUrl(o.link)} target="_blank" rel="noreferrer">{o.name}</a> : o.name}</b>
+                {lead?.id === o.id && <span className="move-tag">{t('stay.leading')}</span>}
+                <span className="small muted">
+                  {o.price ? `${fmtMoney(o.price, o.currency, lang)} · ≈ ${eur(each)} ${t('stay.each')}` : t('stay.noPrice')}
+                  {o.note ? ` · ${o.note}` : ''}
+                </span>
+                <SpotField address={o.address} onPick={(sp) => update((d) => setSpot(d, b.id, o.id, sp))} onClear={() => update((d) => setSpot(d, b.id, o.id, null))} />
+                {placed && sights.length > 0 && withMap && (
+                  <span className="sopt-rides small">
+                    {st ? (
+                      <>
+                        {best === o.id && <span className="move-tag">{t('stay.closest')}</span>}{' '}
+                        {t('stay.rides', { avg: fmtDuration(st.avg, lang), n: st.n, days: daysText, place: st.place, far: fmtDuration(st.far, lang) })}
+                      </>
+                    ) : (
+                      !times && <span className="muted">{t('stay.ridesLoading')}</span>
+                    )}
+                  </span>
+                )}
+              </div>
+              <div className="sopt-votes">
+                <TokenRow riders={trip.riders} ids={o.votes} size={20} max={5} />
+                <span className="small">{t('stay.votes', { n: o.votes.length })}</span>
+              </div>
+              <div className="sopt-actions">
+                {me && (
+                  <button type="button" className={'btn btn-small' + (mine ? ' btn-on' : '')} aria-pressed={mine} onClick={() => update((d) => voteOption(d, b.id, o.id, me))}>
+                    <Icon name={mine ? 'check' : 'heart'} size={14} /> {mine ? t('stay.myVote') : t('stay.vote')}
+                  </button>
+                )}
+                {b.status !== 'booked' && (
+                  <button type="button" className="btn btn-small" onClick={() => update((d) => bookOption(d, b.id, o.id, me), t('undo.stayBooked', { name: o.name }))}>
+                    <Icon name="check" size={14} /> {t('stay.iBooked')}
+                  </button>
+                )}
+                <button type="button" className="icon-btn icon-btn-small danger" onClick={() => update((d) => removeOption(d, b.id, o.id), t('undo.removed', { name: o.name }))} aria-label={t('edit.remove', { name: o.name })}>
+                  <Icon name="x" size={13} stroke={2.6} />
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+/** Where a stay or an option is: the address, or a button to add one; a click opens the address search in place. */
+function SpotField({ address, hint, onPick, onClear }: { address?: string; hint?: string; onPick: (at: Spot, name: string) => void; onClear: () => void }) {
+  const { t } = useStore();
+  const [open, setOpen] = useState(false);
+  if (open)
+    return (
+      <div
+        className="spot-search"
+        // Inside a form: Enter picks nothing and sends nothing, Escape closes the search.
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.preventDefault();
+          if (e.key === 'Escape') setOpen(false);
+        }}
+      >
+        <PlaceSearch
+          autoFocus
+          placeholder={t('stay.spotSearch')}
+          onPick={(p) => {
+            onPick({ lat: p.lat, lon: p.lon, address: [p.name, p.sub].filter(Boolean).join(', ') }, p.name);
+            setOpen(false);
+          }}
+        />
+        <button type="button" className="link-btn small" onClick={() => setOpen(false)}>
+          {t('cancel')}
+        </button>
+      </div>
+    );
+  return (
+    <span className={'spot' + (address ? '' : ' spot-empty')}>
+      <button type="button" className="spot-btn" onClick={() => setOpen(true)} title={address ? t('stay.spotChange') : hint}>
+        <Icon name="stop" size={13} />
+        <span className="ellipsis">{address ?? t('stay.spotAdd')}</span>
+      </button>
+      {address && (
+        <button type="button" className="spot-x" onClick={onClear} aria-label={t('stay.spotRemove')} title={t('stay.spotRemove')}>
+          <Icon name="x" size={11} stroke={2.6} />
+        </button>
+      )}
+    </span>
+  );
+}
+
 /** "+ Add an option": a name, a link and a price is all it needs. */
 function AddOption({ stayId, currency }: { stayId: string; currency: Currency }) {
   const { update, me, t } = useStore();
@@ -372,6 +507,7 @@ function AddOption({ stayId, currency }: { stayId: string; currency: Currency })
   const [link, setLink] = useState('');
   const [price, setPrice] = useState('');
   const [cur, setCur] = useState<Currency>(currency);
+  const [spot, setSpotHere] = useState<Spot | null>(null);
   if (!open)
     return (
       <button type="button" className="link-btn small" onClick={() => setOpen(true)}>
@@ -394,11 +530,13 @@ function AddOption({ stayId, currency }: { stayId: string; currency: Currency })
       onSubmit={(e) => {
         e.preventDefault();
         if (!name.trim()) return;
-        update((d) => void addOption(d, stayId, { name: name.trim(), currency: cur, ...(safeUrl(link) ? { link: link.trim() } : {}), ...(value > 0 ? { price: Math.round(value * 100) / 100 } : {}) }, me), t('undo.optionAdded', { name: name.trim() }));
+        const at = spot ? { lat: +spot.lat.toFixed(5), lon: +spot.lon.toFixed(5), address: spot.address } : {};
+        update((d) => void addOption(d, stayId, { name: name.trim(), currency: cur, ...(safeUrl(link) ? { link: link.trim() } : {}), ...(value > 0 ? { price: Math.round(value * 100) / 100 } : {}), ...at }, me), t('undo.optionAdded', { name: name.trim() }));
         setOpen(false);
         setName('');
         setLink('');
         setPrice('');
+        setSpotHere(null);
       }}
     >
       <input
@@ -411,6 +549,15 @@ function AddOption({ stayId, currency }: { stayId: string; currency: Currency })
         aria-label={t('stay.optLink')}
       />
       <input value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => auto && name && e.target.select()} placeholder={t('stay.optName')} aria-label={t('stay.optName')} />
+      <SpotField
+        address={spot?.address}
+        onPick={(at, placeName) => {
+          setSpotHere(at);
+          // Found the place itself: its name is a better first name than the website's.
+          if (auto && placeName) setName(placeName);
+        }}
+        onClear={() => setSpotHere(null)}
+      />
       <div className="field-row">
         <input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder={t('stay.optPrice')} aria-label={t('stay.optPrice')} />
         <div className="seg">

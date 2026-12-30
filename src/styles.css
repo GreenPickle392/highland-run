@@ -6436,14 +6436,18 @@ button.strip-ch-label.on {
   .route-view:not(.route-list) {
     grid-template-rows: auto minmax(0, 1fr);
   }
+  /* Map and panel share one cell (both placed in it, or the grid would give the map a second, empty column). */
   .route-view:not(.route-list) .route-map {
     grid-row: 2;
+    grid-column: 1;
   }
-  /* The panel shares the map's cell and sits at its bottom: it never covers the day strip. */
+  /* The panel sits at the bottom of the map's cell, on top of the map: it never covers the day strip. */
   .route-view:not(.route-list) .planner {
     grid-row: 2;
     grid-column: 1;
     align-self: end;
+    position: relative;
+    z-index: 6;
     max-height: calc(100% - 10px);
     border-top: var(--line);
     border-radius: 18px 18px 0 0;
@@ -6514,5 +6518,205 @@ button.strip-ch-label.on {
 @media (min-width: 900px) {
   .sheet-handle {
     display: none;
+  }
+}
+
+/* ---------- v6.2: addresses of stays and options, the options map ---------- */
+.spot {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+.spot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 1px 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+}
+.spot-btn:hover {
+  color: var(--navy);
+  text-decoration: underline;
+}
+.spot-btn svg {
+  flex: none;
+}
+.spot-empty .spot-btn {
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.spot-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+}
+.spot-x:hover {
+  background: var(--cream);
+  color: var(--red);
+}
+.spot-search {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  margin: 4px 0;
+}
+.spot-search .place-search {
+  width: 100%;
+}
+.stay-title .spot,
+.stay-title .spot-search {
+  margin-top: 3px;
+}
+.sopt-main .spot,
+.sopt-main .spot-search,
+.sopt-main .sopt-rides {
+  flex-basis: 100%;
+}
+.sopt-rides {
+  color: var(--navy);
+  line-height: 1.35;
+}
+.sopt-letter {
+  flex: none;
+  align-self: center;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--c, var(--navy));
+  border-radius: 6px;
+  color: var(--c, var(--navy));
+  font-size: 11px;
+  font-weight: 900;
+}
+.sopt-letter.on {
+  background: var(--c, var(--navy));
+  color: #fff;
+}
+.sopt.flash {
+  animation: sopt-flash 1.4s ease-out;
+}
+@keyframes sopt-flash {
+  0%,
+  35% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--gold) 70%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+.spin-option {
+  border-color: var(--c, var(--navy));
+}
+.spin-option::after {
+  border-top-color: var(--c, var(--navy));
+}
+.spin-option .spin-ico {
+  background: var(--c, var(--navy));
+  font-size: 12px;
+}
+.so-map .spin {
+  font-size: 11px;
+  max-width: 150px;
+}
+.spin-option {
+  padding: 2px;
+}
+.spin-option .spin-name:empty {
+  display: none;
+}
+.so-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 4px;
+}
+.so-cap {
+  font-weight: 700;
+}
+.so-map-box {
+  height: 280px;
+  border: 2px solid var(--navy);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #a9cce6;
+}
+.so-legend {
+  display: flex;
+  gap: 14px;
+  margin-top: 4px;
+}
+.so-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.so-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--navy);
+  box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgb(20 33 61 / 0.25);
+}
+.so-dot-main {
+  width: 11px;
+  height: 11px;
+  background: var(--gold);
+}
+@media (max-width: 899px) {
+  .so-map-box {
+    height: 230px;
+  }
+}
+
+/* ---------- v6.2: rides from the base, name flags ---------- */
+.pop-ride {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 7px 0 2px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: #fff4d6;
+  border: 1.5px solid var(--gold);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.pop-ride svg {
+  flex: none;
+  margin-top: 1px;
+}
+.pop-hint {
+  margin-top: 4px;
+  color: var(--muted);
+}
+/* Four map buttons: on laptop screens "Play the trip" is just its symbol, and the summary leaves them room. */
+.map-summary {
+  max-width: calc(100% - 575px);
+}
+@media (min-width: 900px) and (max-width: 1399px) {
+  .btn-play span {
+    display: none;
+  }
+  .map-summary {
+    max-width: calc(100% - 470px);
   }
 }

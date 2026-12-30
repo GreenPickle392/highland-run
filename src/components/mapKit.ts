@@ -45,7 +45,7 @@ export function escapeHtml(s: string) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-const HOUSE =
+export const HOUSE =
   '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 11 12 4l8.5 7M6 9.5V20h12V9.5M10 20v-5h4v5"/></svg>';
 
 /** Where a stay is: its own place, else where the first of its nights in this plan ends. */
@@ -55,10 +55,13 @@ export function stayPoint(b: Booking, days: Day[]): { lat: number; lon: number }
   return first ? nightPlace(first) : undefined;
 }
 
-export type PinTone = 'booked' | 'open' | 'optional' | 'empty';
+export type PinTone = 'booked' | 'open' | 'optional' | 'empty' | 'option';
 
-/** A house marker with the stay's name: green when booked, dashed red while open. */
-export function stayPin(label: string, tone: PinTone, aria: string, icon: 'house' | 'warn' = 'house'): HTMLButtonElement {
+/**
+ * A house marker with the stay's name: green when booked, dashed red while open. With a text icon instead of the
+ * house: "!" for a night with nothing yet, a letter for one of the places the crew is choosing between.
+ */
+export function stayPin(label: string, tone: PinTone, aria: string, icon: 'house' | (string & {}) = 'house'): HTMLButtonElement {
   const el = document.createElement('button');
   el.type = 'button';
   el.className = 'spin spin-' + tone;
@@ -66,7 +69,7 @@ export function stayPin(label: string, tone: PinTone, aria: string, icon: 'house
   const ico = document.createElement('span');
   ico.className = 'spin-ico';
   if (icon === 'house') ico.innerHTML = HOUSE;
-  else ico.textContent = '!';
+  else ico.textContent = icon;
   const name = document.createElement('span');
   name.className = 'spin-name';
   name.textContent = label;

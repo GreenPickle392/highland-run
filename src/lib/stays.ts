@@ -1,4 +1,4 @@
-import type { Booking, Currency, Day, StayOption, Text, Trip, Variant } from '../types';
+import type { Booking, Currency, Day, StayOption, Stop, Text, Trip, Variant } from '../types';
 import { addDaysIso, dayDates, planDays, sharedDays, uid, variantDays } from './plan.ts';
 import { haversineKm } from './routing.ts';
 
@@ -125,6 +125,51 @@ export function addStay(trip: Trip, name: Text, dayIds: string[], at?: { lat: nu
   return id;
 }
 
+/** A spot picked in the address search. */
+export interface Spot {
+  lat: number;
+  lon: number;
+  address: string;
+}
+
+/** Puts a stay (optId empty) or one of its options at an address, or takes the address away (null). */
+export function setSpot(trip: Trip, stayId: string, optId: string | null, at: Spot | null) {
+  const b = trip.bookings.find((x) => x.id === stayId);
+  const o = optId ? b?.options?.find((x) => x.id === optId) : b;
+  if (!o) return;
+  if (at) {
+    o.lat = +at.lat.toFixed(5);
+    o.lon = +at.lon.toFixed(5);
+    o.address = at.address;
+  } else {
+    delete o.lat;
+    delete o.lon;
+    delete o.address;
+  }
+}
+
+/** The days that start at a stay: the day after each of its nights in this plan. */
+export function daysFromStay(trip: Trip, b: Booking, variant: Variant): Day[] {
+  const days = planDays(trip, variant);
+  const ids = new Set(b.dayIds ?? []);
+  return days.filter((_, i) => i > 0 && ids.has(days[i - 1].id));
+}
+
+/** What the crew wants to see on these days: the stops, without starts, bases, ferries and fuel stops (each place once). */
+export function sightsOf(days: Day[]): Stop[] {
+  const seen = new Set<string>();
+  const out: Stop[] = [];
+  for (const d of days)
+    for (const s of d.stops) {
+      if (s.kind === 'start' || s.kind === 'base' || s.kind === 'ferry' || s.kind === 'fuel') continue;
+      const k = posKey(s);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(s);
+    }
+  return out;
+}
+
 export function deleteStay(trip: Trip, stayId: string) {
   trip.bookings = trip.bookings.filter((b) => b.id !== stayId);
   for (const e of trip.expenses) if (e.bookingId === stayId) delete e.bookingId;
@@ -134,7 +179,9 @@ export function addOption(trip: Trip, stayId: string, opt: Omit<StayOption, 'id'
   const b = trip.bookings.find((x) => x.id === stayId);
   if (!b) return null;
   const id = uid('o');
-  (b.options ??= []).push({ id, ...opt, votes: me ? [me] : [] });
+  // The first place someone suggests gets their vote; more suggestions leave the vote where it is (one per rider).
+  const voted = !!me && (b.options ?? []).some((o) => o.votes.includes(me));
+  (b.options ??= []).push({ id, ...opt, votes: me && !voted ? [me] : [] });
   return id;
 }
 
@@ -171,6 +218,12 @@ export function bookOption(trip: Trip, stayId: string, optId: string, me: string
     delete b.estimate;
   }
   if (o.note) b.note = o.note;
+  if (o.lat !== undefined && o.lon !== undefined) {
+    b.lat = o.lat;
+    b.lon = o.lon;
+    if (o.address) b.address = o.address;
+    else delete b.address;
+  }
   b.status = 'booked';
   if (me) b.bookedBy = me;
 }

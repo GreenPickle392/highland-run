@@ -4,7 +4,7 @@ import { createSeed, seedDaysV5 } from '../data/seed';
 import { isTrip, migrate } from '../store';
 import { addChapter, ferryHomeBooked, mergeChapter, moveRunTo, removeChapter, setChapter, sharedRuns, splitChapterAt } from './chapters';
 import { addCostKm, addDayAfter, dayDates, deleteDay, insertCostKm, moveDay, moveStopToDay, planDays, planQuest, removeSaveKm, sharedDays } from './plan';
-import { addOption, addStay, bookOption, leadingOption, nights, setNightStay, stayOfNight, stayRuns, toV6, voteOption, type TripV5 } from './stays';
+import { addOption, addStay, bookOption, daysFromStay, leadingOption, nights, setNightStay, setSpot, sightsOf, stayOfNight, stayRuns, toV6, voteOption, type TripV5 } from './stays';
 import { fmtTime, legMinutes, parseTime, stopTimes } from './times';
 
 const trip = (): Trip => createSeed();
@@ -124,6 +124,40 @@ describe('format 6: where we sleep', () => {
     bookOption(t, 'b5', b, 'r3');
     expect(stay).toMatchObject({ title: 'Hostel', status: 'booked', bookedBy: 'r3', price: 1060, link: 'https://example.org' });
     expect(stay.estimate).toBeUndefined();
+  });
+
+  it('gives a new option the vote of whoever adds it, unless they already voted on that stay', () => {
+    const t = trip();
+    const a = addOption(t, 'b5', { name: 'One', currency: 'GBP' }, 'r1')!;
+    const b = addOption(t, 'b5', { name: 'Two', currency: 'GBP' }, 'r1')!;
+    const stay = t.bookings.find((x) => x.id === 'b5')!;
+    expect(stay.options!.find((o) => o.id === a)!.votes).toEqual(['r1']);
+    expect(stay.options!.find((o) => o.id === b)!.votes).toEqual([]);
+  });
+
+  it('puts options and stays at an address; booking an option moves the stay there', () => {
+    const t = trip();
+    const stay = t.bookings.find((x) => x.id === 'b5')!;
+    const a = addOption(t, 'b5', { name: 'Lodge', currency: 'GBP' })!;
+    setSpot(t, 'b5', a, { lat: 56.0123456, lon: -4.9876543, address: 'Lodge Road 1, Spean Bridge' });
+    expect(stay.options![0]).toMatchObject({ lat: 56.01235, lon: -4.98765, address: 'Lodge Road 1, Spean Bridge' });
+    setSpot(t, 'b5', null, { lat: 55.9, lon: -3.1, address: 'Somewhere else' });
+    expect(stay).toMatchObject({ lat: 55.9, lon: -3.1, address: 'Somewhere else' });
+    bookOption(t, 'b5', a, 'r1');
+    expect(stay).toMatchObject({ lat: 56.01235, lon: -4.98765, address: 'Lodge Road 1, Spean Bridge' });
+    setSpot(t, 'b5', a, null);
+    expect(stay.options![0].lat).toBeUndefined();
+    expect(stay.options![0].address).toBeUndefined();
+  });
+
+  it('finds the days that start at a stay and the stops to see on them', () => {
+    const t = trip();
+    const id = addStay(t, 'Base', ['d03', 'd04']);
+    const from = daysFromStay(t, t.bookings.find((b) => b.id === id)!, 'A');
+    expect(from.map((d) => d.id)).toEqual(['d04', 'd05']);
+    const sights = sightsOf(from);
+    expect(sights.every((s) => !['start', 'base', 'ferry', 'fuel'].includes(s.kind))).toBe(true);
+    expect(new Set(sights.map((s) => s.lat + ',' + s.lon)).size).toBe(sights.length);
   });
 });
 

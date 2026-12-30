@@ -93,7 +93,7 @@ export function StaysMap({ variant, onPick }: { variant: Variant; onPick: (targe
       const k = at.lat.toFixed(2) + ',' + at.lon.toFixed(2);
       if (seen.has(k)) continue;
       seen.add(k);
-      add(stayPin(short(tx(at.name)), 'empty', `${tx(at.name)}: ${t('night.open')}`, 'warn'), at, 'stays-open');
+      add(stayPin(short(tx(at.name)), 'empty', `${tx(at.name)}: ${t('night.open')}`, '!'), at, 'stays-open');
     }
     const road = days.flatMap((d) => (routes[d.id]?.parts ?? []).filter((p) => p.kind === 'road').map((p) => p.coords));
     (map.getSource('st-route') as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: road.map((c) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c } })) });

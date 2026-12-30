@@ -12,9 +12,11 @@ export interface MapFilter {
   routes: boolean;
   /** Only places of this kind; 'all' shows every place */
   tag: QuestTag | 'all';
+  /** A name flag next to every place and stop (the "Names" button on the map) */
+  names: boolean;
 }
 
-export const DEFAULT_FILTER: MapFilter = { main: true, side: true, idea: true, skipped: false, challenges: false, routes: true, tag: 'all' };
+export const DEFAULT_FILTER: MapFilter = { main: true, side: true, idea: true, skipped: false, challenges: false, routes: true, tag: 'all', names: false };
 
 const KEY = 'highland-run.map-filter';
 
