@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Challenge, Lang, PackItem, Rider, Text, Trip } from './types';
 import { createSeed, seedDaysV5 } from './data/seed';
-import { toV6, type TripV5 } from './lib/stays';
+import { syncAllStayStops, toV6, type TripV5 } from './lib/stays';
 import { MORE_IDEA_IDS, SEED_WIKI, V3_CHALLENGE_COUNT, V3_PACK_COUNT, V4_NOTE_UPDATES } from './data/extras';
 import { makeT, riderName, tx as txRaw, type TFn } from './i18n';
 import { HttpError, LiveSocket, SyncEngine, api, formatKey, keyFromHash, parseKey, tripLink, type HistoryEntry, type SyncEvent, type SyncStatus, type TripKey } from './lib/sync';
@@ -165,7 +165,7 @@ function v4to5(old: TripV4): TripV5 {
 
 /** Brings a saved trip (or a backup file) up to the current format, or returns null if it is not a trip. */
 export function migrate(x: unknown): Trip | null {
-  if (isTrip(x)) return x;
+  if (isTrip(x)) return syncAllStayStops(x);
   if (!looksLikeTrip(x)) return null;
   let t = x as { version: number };
   if (t.version === 1) t = v1to2(t as never);

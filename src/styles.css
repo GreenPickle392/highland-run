@@ -6720,3 +6720,208 @@ button.strip-ch-label.on {
     max-width: calc(100% - 470px);
   }
 }
+
+/* ---------- v6.3: night box, whole trip, way home, popup day buttons ---------- */
+.stat-btn.on {
+  border-color: var(--navy);
+  background: var(--gold-l);
+}
+.night-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 9px 10px;
+  border: 2px solid var(--navy);
+  border-radius: 10px;
+  background: var(--paper);
+}
+.night-box .field {
+  margin: 0;
+}
+.night-spot {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.night-box > .link-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.trip-head h2 {
+  margin: 0 0 2px;
+  font-family: var(--display);
+  font-size: 19px;
+  font-weight: 400;
+}
+.trip-days {
+  list-style: none;
+  margin: 0;
+  padding: 8px 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.trip-day {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 2px solid var(--soft);
+  border-left: 6px solid var(--c, var(--navy));
+  border-radius: 10px;
+  background: var(--paper);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.trip-day:hover,
+.trip-day:focus-visible {
+  border-color: var(--navy);
+  border-left-color: var(--c, var(--navy));
+}
+.trip-day.over > svg:first-of-type {
+  color: var(--red);
+}
+.trip-num {
+  flex: none;
+  width: 26px;
+  font-family: var(--display);
+  font-size: 16px;
+  text-align: center;
+}
+.trip-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.trip-main .small svg {
+  vertical-align: -2px;
+}
+.trip-way {
+  margin-top: 6px;
+  padding: 3px 2px;
+  border-top: 2.5px dashed var(--navy);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+button.strip-fork-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+button.strip-fork-label:hover,
+button.strip-fork-label.on {
+  background: var(--gold-l);
+  color: var(--navy);
+}
+.way-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 2px solid var(--soft);
+  border-radius: 10px;
+}
+.way-card.on {
+  border-color: var(--navy);
+  background: var(--paper);
+}
+.way-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.way-top input {
+  flex: 1;
+  min-width: 0;
+}
+.way-letter {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--navy);
+  color: #fff;
+  font-weight: 800;
+}
+.way-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.way-row .btn {
+  margin-left: auto;
+}
+.way-shown {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--green);
+  font-weight: 700;
+}
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.stepper b {
+  min-width: 20px;
+  text-align: center;
+}
+.way-card > .link-btn {
+  align-self: flex-start;
+}
+.way-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: var(--gold-l);
+}
+.way-confirm p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.pop-actions .btn.pb-two {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  text-align: left;
+  line-height: 1.2;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.pb-sub {
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+.pb-sub.pb-over {
+  color: var(--red);
+  font-weight: 700;
+  opacity: 1;
+}
+.btn-primary .pb-sub.pb-over {
+  color: #ffd9de;
+}

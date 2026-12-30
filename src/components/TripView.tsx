@@ -6,6 +6,7 @@ import { useDayRoutes } from '../lib/useRoutes';
 import { fmtDuration, fmtKm } from '../i18n';
 import { useStore } from '../store';
 import { DayPanel } from './DayPanel';
+import { TripList } from './TripList';
 import { Icon } from './Icons';
 import { MapView, type Padding } from './MapView';
 import { DayStrip } from './Timeline';
@@ -56,17 +57,22 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
     setModeState(m);
   };
 
-  const idx = Math.max(0, days.findIndex((d) => d.id === selectedDayId));
-  const day: Day | undefined = days[idx];
+  // No day open ('') shows the whole trip; a day of the other way home falls back to the first day.
+  const found = days.findIndex((d) => d.id === selectedDayId);
+  const idx = selectedDayId === '' ? -1 : Math.max(0, found);
+  const day: Day | undefined = idx >= 0 ? days[idx] : undefined;
+  const [refitTick, setRefitTick] = useState(0);
   const chapter = trip.chapters.find((c) => c.id === day?.chapterId);
   const chapterNum = roman(trip.chapters.findIndex((c) => c.id === day?.chapterId));
 
   const [filter, setFilter] = useMapFilter();
   // Folded: the Filter button opens it when needed, so the map stays clear.
   const [filterOpen, setFilterOpen] = useState(false);
-  // Planning a day shows the ideas near it; "Whole trip" shows them all until another day is picked.
-  const [scope, setScope] = useState<'day' | 'trip'>('day');
-  useEffect(() => setScope('day'), [selectedDayId]);
+  // Planning a day shows the ideas near it; the whole trip (no day open) shows them all.
+  const scope: 'day' | 'trip' = day ? 'day' : 'trip';
+  useEffect(() => {
+    if (selectedDayId === '') setOverviewTick((x) => x + 1);
+  }, [selectedDayId]);
 
   const [sheet, setSheet] = useState<Sheet>('peek');
   const sheetRef = useRef<HTMLElement>(null);
@@ -147,7 +153,9 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
 
   const padding: Padding = mobile ? { top: 60, bottom: Math.min(sheetH, 420) + 24, left: 24, right: 50 } : { top: 70, bottom: 60, left: 50, right: 70 };
 
+  /** A click on a day opens it; a click on the open day closes it again (the whole trip). */
   const selectDay = (d: Day) => {
+    if (mode === 'day' && d.id === day?.id) return onSelectDay('');
     if (d.variant && d.variant !== variant) onVariant(d.variant);
     onSelectDay(d.id);
   };
@@ -208,7 +216,7 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
         >
           <span />
         </button>
-        {day && (
+        {day ? (
           <DayPanel
             key={day.id}
             day={day}
@@ -221,7 +229,10 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
             onSelectDay={onSelectDay}
             onGo={onGo}
             variant={variant}
+            onFocusMap={() => setRefitTick((x) => x + 1)}
           />
+        ) : (
+          <TripList days={days} routes={routes} variant={variant} over={over} onOpen={onSelectDay} />
         )}
       </aside>
 
@@ -237,15 +248,19 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
           selectedDayNum={idx + 1}
           onSelectDay={onSelectDay}
           overviewTick={overviewTick}
+          refitTick={refitTick}
           padding={padding}
           playing={playing}
           onPlayDay={onSelectDay}
           onPlayEnd={() => setPlaying(false)}
-          onQuestAction={(qid, action) => {
+          onQuestAction={(qid, action, dayId) => {
             const q = trip.quests.find((x) => x.id === qid);
-            if (!q || !day) return;
+            if (!q) return;
             const name = tx(q.name);
-            if (action === 'plan') update((d) => planQuest(d, qid, day.id), t('undo.added', { name }));
+            const target = dayId ?? day?.id;
+            if (action === 'plan') {
+              if (target) update((d) => planQuest(d, qid, target), t('undo.addedDay', { name, n: days.findIndex((x) => x.id === target) + 1 }));
+            }
             else if (action === 'skip') update((d) => skipQuest(d, qid), t('undo.skipped', { name }));
             else if (action === 'restore') update((d) => restoreQuest(d, qid));
             else update((d) => setQuestKind(d, qid, action), t(action === 'main' ? 'undo.toMain' : 'undo.toSide', { name }));
@@ -261,10 +276,10 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
           variant={variant}
           scope={scope}
           onOpenStays={() => onGo('stays')}
-          onAddPoint={(p, where) => {
-            if (!day) return;
-            if (where === 'day') update((d) => void addPlaceToDay(d, day.id, { name: p.name, lat: p.lat, lon: p.lon, kind: 'sight' }), t('undo.added', { name: p.name }));
-            else update((d) => void addIdea(d, { ...p, dayId: day.id }, me), t('undo.idea', { name: p.name }));
+          onAddPoint={(p, where, dayId) => {
+            const target = dayId ?? day?.id;
+            if (where === 'day' && target) update((d) => void addPlaceToDay(d, target, { name: p.name, lat: p.lat, lon: p.lon, kind: 'sight' }), t('undo.addedDay', { name: p.name, n: days.findIndex((x) => x.id === target) + 1 }));
+            else if (where === 'idea') update((d) => void addIdea(d, { ...p, ...(day ? { dayId: day.id } : {}) }, me), t('undo.idea', { name: p.name }));
           }}
         />
         <div className="map-summary">
@@ -278,9 +293,10 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
         <div className="map-tools">
           <button
             type="button"
-            className={'btn btn-map' + (scope === 'trip' ? ' btn-on' : '')}
+            className={'btn btn-map' + (!day ? ' btn-on' : '')}
+            aria-pressed={!day}
             onClick={() => {
-              setScope('trip');
+              onSelectDay('');
               setOverviewTick((x) => x + 1);
             }}
             title={t('map.wholeHint')}

@@ -3,8 +3,8 @@ import type { Trip } from '../types';
 import { createSeed, seedDaysV5 } from '../data/seed';
 import { isTrip, migrate } from '../store';
 import { addChapter, ferryHomeBooked, mergeChapter, moveRunTo, removeChapter, setChapter, sharedRuns, splitChapterAt } from './chapters';
-import { addCostKm, addDayAfter, dayDates, deleteDay, insertCostKm, moveDay, moveStopToDay, planDays, planQuest, removeSaveKm, sharedDays } from './plan';
-import { addOption, addStay, bookOption, daysFromStay, leadingOption, nights, setNightStay, setSpot, sightsOf, stayOfNight, stayRuns, toV6, voteOption, type TripV5 } from './stays';
+import { addCostKm, addDayAfter, addWayDay, chooseWay, dayDates, deleteDay, insertCostKm, moveDay, moveStopToDay, planDays, planQuest, removeSaveKm, removeWayDay, setWayLabel, sharedDays, splitWay, variantDays, variantPoll } from './plan';
+import { addOption, addStay, bookOption, daysFromStay, leadingOption, nights, setNightStay, setSpot, sightsOf, stayOfNight, stayRuns, syncAllStayStops, toV6, voteOption, type TripV5 } from './stays';
 import { fmtTime, legMinutes, parseTime, stopTimes } from './times';
 
 const trip = (): Trip => createSeed();
@@ -313,5 +313,71 @@ describe('format 5 → 6 on its own', () => {
     const m = toV6(v5());
     expect(m.version).toBe(6);
     expect(m.days.find((d) => d.id === 'd04')!.stops[1].time).toBe('09:20');
+  });
+
+  it('moves the base stops of a stay to its address, so the days start and end there', () => {
+    const t = trip();
+    const stay = t.bookings.find((x) => x.id === 'b5')!;
+    const at = { lat: 56.88987, lon: -4.92143, address: 'Spean Bridge, Highland' };
+    setSpot(t, 'b5', null, at);
+    let ends = 0;
+    for (const v of ['A', 'B'] as const) {
+      const days = planDays(t, v);
+      days.forEach((d, i) => {
+        if (!stay.dayIds!.includes(d.id)) return;
+        for (const s of [d.stops[d.stops.length - 1], days[i + 1]?.stops[0]]) {
+          if (s?.kind !== 'base') continue;
+          expect([s.lat, s.lon]).toEqual([at.lat, at.lon]);
+          expect(s.name).toEqual(stay.title);
+          ends++;
+        }
+      });
+    }
+    expect(ends).toBeGreaterThan(2);
+    // A plan saved before this rule gets its stops moved when it loads.
+    const old = trip();
+    const b = old.bookings.find((x) => x.id === 'b5')!;
+    Object.assign(b, at);
+    const night = old.days.find((d) => d.id === b.dayIds![0])!;
+    const last = night.stops[night.stops.length - 1];
+    expect(last.lat).not.toBe(at.lat);
+    syncAllStayStops(old);
+    expect(last.lat).toBe(at.lat);
+    expect(isTrip(migrate(JSON.parse(JSON.stringify(old))))).toBe(true);
+  });
+
+  it('gives a way home more or fewer days, renames it, and takes one way for everyone', () => {
+    const t = trip();
+    const a = variantDays(t, 'A').length;
+    const b = variantDays(t, 'B').length;
+    const lastB = variantDays(t, 'B').at(-1)!.id;
+    const id = addWayDay(t, 'B', 'Free day')!;
+    const tailB = variantDays(t, 'B');
+    expect(tailB.length).toBe(b + 1);
+    expect(tailB.at(-2)!.id).toBe(id);
+    expect(tailB.at(-1)!.id).toBe(lastB);
+    expect(variantDays(t, 'A').length).toBe(a);
+    expect(removeWayDay(t, 'B')).toBeTruthy();
+    expect(variantDays(t, 'B').length).toBe(b);
+    expect(variantDays(t, 'B').at(-1)!.id).toBe(lastB);
+    setWayLabel(t, 'A', 'A · Through France');
+    expect(variantPoll(t)!.options.find((o) => o.id === 'A')!.label).toBe('A · Through France');
+
+    const shared = sharedDays(t).length;
+    chooseWay(t, 'B');
+    expect(t.days.some((d) => d.variant)).toBe(false);
+    expect(sharedDays(t).length).toBe(shared + b);
+    expect(variantPoll(t)!.closed).toBe(true);
+    const ids = new Set(t.days.map((d) => d.id));
+    expect(t.bookings.every((x) => (x.dayIds ?? []).every((d) => ids.has(d)))).toBe(true);
+    expect(isTrip(t)).toBe(true);
+
+    splitWay(t, { A: 'A · One', B: 'B · Two', question: 'Which way?' });
+    expect(variantDays(t, 'A').length).toBe(1);
+    expect(variantDays(t, 'B').length).toBe(1);
+    expect(variantDays(t, 'B')[0].stops.some((s) => s.questId)).toBe(false);
+    expect(variantPoll(t)!.closed).toBe(false);
+    expect(variantPoll(t)!.options.every((o) => o.votes.length === 0)).toBe(true);
+    expect(isTrip(t)).toBe(true);
   });
 });

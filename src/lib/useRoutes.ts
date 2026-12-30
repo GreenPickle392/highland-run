@@ -24,6 +24,10 @@ function loadSaved(): Cache {
 const saved: Cache = loadSaved();
 const cache: Cache = { ...(bundled as unknown as Cache), ...saved };
 const pending = new Set<string>();
+/** Routes asked for quietly (a "what if" for a popup): loading them does not redraw the plan, nor are they saved. */
+const quiet = new Set<string>();
+const unsaved = new Set<string>();
+const waiting = new Map<string, (() => void)[]>();
 const queue: { key: string; stops: { lat: number; lon: number }[] }[] = [];
 const listeners = new Set<() => void>();
 let version = 0;
@@ -58,17 +62,29 @@ async function pump() {
     }
     cache[key] = r;
     pending.delete(key);
+    waiting.get(key)?.forEach((f) => f());
+    waiting.delete(key);
+    if (quiet.delete(key)) {
+      if (!r.approx) unsaved.add(key);
+      continue;
+    }
     if (!r.approx) persist(key, r);
     notify();
   }
   running = false;
 }
 
-function ensure(key: string, stops: { lat: number; lon: number }[]) {
+function ensure(key: string, stops: { lat: number; lon: number }[], silent = false) {
+  if (!silent) {
+    // The plan needs a route that was only a "what if" so far: now it counts (and is kept).
+    quiet.delete(key);
+    if (unsaved.delete(key)) persist(key, cache[key]);
+  }
   if (cache[key] || pending.has(key)) return;
   pending.add(key);
+  if (silent) quiet.add(key);
   queue.push({ key, stops: stops.map((s) => ({ lat: s.lat, lon: s.lon })) });
-  notify();
+  if (!silent) notify();
   void pump();
 }
 
@@ -135,6 +151,21 @@ export function computeDayRoute(day: Day): DayRoute {
     pending: parts.some((p) => p.pending),
     approx: parts.some((p) => p.approx && !p.pending),
   };
+}
+
+/**
+ * The route of a day as it would be (for example with one more stop), loaded through the same queue and cache as
+ * the plan's routes: one request at a time, and adding the stop afterwards finds the route ready.
+ */
+export function dayRouteSoon(day: Day): Promise<DayRoute> {
+  const loads: Promise<void>[] = [];
+  for (const seg of daySegments(day)) {
+    if (seg.kind !== 'road') continue;
+    const key = segmentKey(seg.stops);
+    ensure(key, seg.stops, true);
+    if (!cache[key]) loads.push(new Promise((done) => waiting.set(key, [...(waiting.get(key) ?? []), done])));
+  }
+  return Promise.all(loads).then(() => computeDayRoute(day));
 }
 
 export function useDayRoutes(days: Day[]): Record<string, DayRoute> {

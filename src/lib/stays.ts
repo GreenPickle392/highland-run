@@ -107,6 +107,7 @@ export function setNightStay(trip: Trip, dayId: string, stayId: string | null) {
   if (!stayId) return;
   const b = trip.bookings.find((x) => x.id === stayId);
   if (b) b.dayIds = [...(b.dayIds ?? []), dayId];
+  if (b?.address) syncStayStops(trip, b.id);
 }
 
 /** A new open stay for these nights. Returns its id. */
@@ -146,6 +147,38 @@ export function setSpot(trip: Trip, stayId: string, optId: string | null, at: Sp
     delete o.lon;
     delete o.address;
   }
+  // The stay itself moved: its days start and end at the new address.
+  if (!optId && at) syncStayStops(trip, stayId);
+}
+
+/**
+ * A stay with an address: the stops where its nights end and where the next days start (the base stops) sit at that
+ * address and carry the stay's name, so the routes and times start and end there.
+ */
+export function syncStayStops(trip: Trip, stayId: string) {
+  const b = trip.bookings.find((x) => x.id === stayId);
+  if (!b || b.lat === undefined || b.lon === undefined || !b.dayIds?.length) return;
+  const ids = new Set(b.dayIds);
+  const move = (s: Stop | undefined) => {
+    if (!s || s.kind !== 'base') return;
+    s.lat = b.lat!;
+    s.lon = b.lon!;
+    s.name = b.title;
+  };
+  for (const v of ['A', 'B'] as Variant[]) {
+    const days = planDays(trip, v);
+    days.forEach((d, i) => {
+      if (!ids.has(d.id)) return;
+      move(d.stops[d.stops.length - 1]);
+      move(days[i + 1]?.stops[0]);
+    });
+  }
+}
+
+/** All stays someone gave an address: their base stops follow it (also for plans saved before this rule). */
+export function syncAllStayStops(trip: Trip): Trip {
+  for (const b of trip.bookings) if (isStay(b) && b.address) syncStayStops(trip, b.id);
+  return trip;
 }
 
 /** The days that start at a stay: the day after each of its nights in this plan. */
@@ -221,11 +254,11 @@ export function bookOption(trip: Trip, stayId: string, optId: string, me: string
   if (o.lat !== undefined && o.lon !== undefined) {
     b.lat = o.lat;
     b.lon = o.lon;
-    if (o.address) b.address = o.address;
-    else delete b.address;
+    b.address = o.address ?? o.name;
   }
   b.status = 'booked';
   if (me) b.bookedBy = me;
+  if (b.address) syncStayStops(trip, b.id);
 }
 
 /* ---------- format 5 → 6 ---------- */

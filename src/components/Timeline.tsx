@@ -5,6 +5,7 @@ import { fmtDate } from '../i18n';
 import { useStore } from '../store';
 import { Icon } from './Icons';
 import { AddChapter, ChapterEditor, roman } from './Chapters';
+import { WayEditor, hasFork, wayName } from './WayHome';
 import type { Tab } from './StartView';
 
 interface Props {
@@ -27,6 +28,8 @@ export function DayStrip({ trip, variant, selectedDayId, onSelect, onVariant, le
   const { t, tx, lang } = useStore();
   const [editing, setEditing] = useState<{ id: string; el: HTMLElement } | null>(null);
   const [adding, setAdding] = useState<HTMLElement | null>(null);
+  const [wayEdit, setWayEdit] = useState<HTMLElement | null>(null);
+  const forked = hasFork(trip);
   const shared = sharedDays(trip);
   const tail = variantDays(trip, variant);
   const dates = dayDates(trip);
@@ -108,16 +111,20 @@ export function DayStrip({ trip, variant, selectedDayId, onSelect, onVariant, le
       {lead}
       <div className="strip-scroll" ref={box}>
         {groups(shared, 0)}
-        <div className="strip-fork" role="group" aria-label={t('tl.wayHome')}>
-          <span className="strip-fork-label">{t('tl.wayHome')}</span>
-          <span className="seg seg-mini">
-            {(['A', 'B'] as Variant[]).map((v) => (
-              <button key={v} type="button" className={v === variant ? 'on' : ''} onClick={() => onVariant(v)} aria-pressed={v === variant} title={`${t(v === 'A' ? 'tl.laneA' : 'tl.laneB')} · ${t('tl.homeOn', { date: fmtDate(endDate(trip, v), lang, 'long') })}`}>
-                {v}
-                <span className="seg-votes">{poll?.options.find((o) => o.id === v)?.votes.length ?? 0}</span>
-              </button>
-            ))}
-          </span>
+        <div className={'strip-fork' + (forked ? '' : ' strip-fork-one')} role="group" aria-label={t('tl.wayHome')}>
+          <button type="button" className={'strip-fork-label' + (wayEdit ? ' on' : '')} onClick={(e) => setWayEdit(wayEdit ? null : e.currentTarget)} aria-haspopup="dialog" aria-expanded={!!wayEdit} title={t('way.edit')}>
+            {t('tl.wayHome')} <Icon name="edit" size={11} />
+          </button>
+          {forked && (
+            <span className="seg seg-mini">
+              {(['A', 'B'] as Variant[]).map((v) => (
+                <button key={v} type="button" className={v === variant ? 'on' : ''} onClick={() => onVariant(v)} aria-pressed={v === variant} title={`${v} · ${wayName(trip, v, tx)} · ${t('tl.homeOn', { date: fmtDate(endDate(trip, v), lang, 'long') })}`}>
+                  {v}
+                  <span className="seg-votes">{poll?.options.find((o) => o.id === v)?.votes.length ?? 0}</span>
+                </button>
+              ))}
+            </span>
+          )}
         </div>
         {groups(tail, shared.length)}
         <button type="button" className={'strip-add' + (adding ? ' on' : '')} onClick={(e) => setAdding(adding ? null : e.currentTarget)} aria-haspopup="dialog" aria-expanded={!!adding} title={t('chapter.addHint')}>
@@ -125,6 +132,7 @@ export function DayStrip({ trip, variant, selectedDayId, onSelect, onVariant, le
         </button>
       </div>
       {editing && <ChapterEditor key={editing.id} chapterId={editing.id} anchor={editing.el} onClose={() => setEditing(null)} onGo={onGo} />}
+      {wayEdit && <WayEditor anchor={wayEdit} onClose={() => setWayEdit(null)} variant={variant} onVariant={onVariant} />}
       {adding && (
         <AddChapter
           anchor={adding}

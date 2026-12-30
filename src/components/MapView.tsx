@@ -4,8 +4,8 @@ import { HOUSE, STYLE, escapeHtml, firstSymbolLayer, recolor, stayPin, stayPoint
 import { stayRuns, stays } from '../lib/stays';
 import { PACE, haversineKm, routeStops, segmentKey } from '../lib/routing';
 import type { Challenge, Chapter, Crossing, Day, Quest, RouteResult, Variant } from '../types';
-import type { DayRoute } from '../lib/useRoutes';
-import { addCostKm, dayNumber, distanceToLineKm, isOverLimit, kmLimit, mapCategory } from '../lib/plan';
+import { dayRouteSoon, type DayRoute } from '../lib/useRoutes';
+import { addCostKm, bestInsertIndex, dayDates, dayNumber, distanceToLineKm, isOverLimit, kmLimit, mapCategory } from '../lib/plan';
 import { fmtDate, fmtDuration, fmtKm } from '../i18n';
 import type { MapFilter } from '../lib/mapFilter';
 import { getWiki, photoRef, requestWiki } from '../lib/wiki';
@@ -36,12 +36,15 @@ interface Props {
   onSelectDay: (id: string) => void;
   /** bump to show the whole trip */
   overviewTick: number;
+  /** bump to show the selected day again (its base moved) */
+  refitTick: number;
   padding: Padding;
   playing: boolean;
   onPlayDay: (id: string) => void;
   onPlayEnd: () => void;
-  onQuestAction: (questId: string, action: QuestAction) => void;
-  onAddPoint: (p: PointPlace, where: 'day' | 'idea') => void;
+  /** dayId: the day to plan it on (else the selected day) */
+  onQuestAction: (questId: string, action: QuestAction, dayId?: string) => void;
+  onAddPoint: (p: PointPlace, where: 'day' | 'idea', dayId?: string) => void;
   /** Takes a stop of the selected day off the day (sights go back to the ideas) */
   onRemoveStop: (stopId: string) => void;
   /** What to show: kinds of places, challenges, the other days' routes */
@@ -107,18 +110,17 @@ function dayCoords(day: Day, route?: DayRoute): LngLat[] {
   return fromRoute.length ? fromRoute : day.stops.map((s) => [s.lon, s.lat] as LngLat);
 }
 
-type PopButton = { label: string | (() => string); primary?: boolean; onClick: () => void };
+/** A popup button; sub is a second, smaller line (what it does to the day), over marks it red. */
+type PopButton = { label: string | (() => string); sub?: string; over?: boolean; primary?: boolean; onClick: () => void };
 
 /**
- * Popup content with real buttons (MapLibre popups take DOM nodes). Labels and the info line can be functions:
- * they are filled in each time the popup opens (the km change depends on the day selected at that moment).
+ * Popup content with real buttons (MapLibre popups take DOM nodes). Labels can be functions: they are filled in
+ * each time the popup opens.
  */
-function popupNode(html: string, buttons: PopButton[], info?: () => string): HTMLElement & { refresh: () => void } {
+function popupNode(html: string, buttons: PopButton[]): HTMLElement & { refresh: () => void } {
   const el = document.createElement('div') as HTMLDivElement & { refresh: () => void };
   el.className = 'pop';
   el.innerHTML = html;
-  const infoEl = document.createElement('div');
-  if (info) el.appendChild(infoEl);
   const fills: (() => void)[] = [];
   if (buttons.length) {
     const row = document.createElement('div');
@@ -126,8 +128,12 @@ function popupNode(html: string, buttons: PopButton[], info?: () => string): HTM
     for (const b of buttons) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'btn btn-small' + (b.primary ? ' btn-primary' : '');
-      const fill = () => (btn.textContent = typeof b.label === 'function' ? b.label() : b.label);
+      btn.className = 'btn btn-small' + (b.primary ? ' btn-primary' : '') + (b.sub ? ' pb-two' : '');
+      const fill = () => {
+        const label = typeof b.label === 'function' ? b.label() : b.label;
+        if (!b.sub) return void (btn.textContent = label);
+        btn.innerHTML = `<span class="pb-label">${escapeHtml(label)}</span><span class="pb-sub${b.over ? ' pb-over' : ''}">${escapeHtml(b.sub)}</span>`;
+      };
       fill();
       fills.push(fill);
       btn.addEventListener('click', b.onClick);
@@ -135,10 +141,7 @@ function popupNode(html: string, buttons: PopButton[], info?: () => string): HTM
     }
     el.appendChild(row);
   }
-  el.refresh = () => {
-    fills.forEach((f) => f());
-    if (info) infoEl.innerHTML = info();
-  };
+  el.refresh = () => fills.forEach((f) => f());
   el.refresh();
   return el;
 }
@@ -200,7 +203,9 @@ export function MapView(p: Props) {
     const prev = ids[ids.indexOf(cur.selectedDayId ?? '') - 1];
     const b = all.find((x) => x.id === fromStay.current) ?? (prev ? all.find((x) => x.dayIds?.includes(prev)) : undefined);
     const at = b && stayPoint(b, cur.days);
-    if (b && at) return { name: txx(b.title), ...at };
+    // With an address, say where exactly: "Spean Bridge (Base 1 · Fort William)".
+    const where = b?.address?.split(',')[0].trim();
+    if (b && at) return { name: where && where !== txx(b.title) ? `${where} (${txx(b.title)})` : txx(b.title), ...at };
     const first = cur.days.find((d) => d.id === cur.selectedDayId)?.stops[0];
     return first ? { name: txx(first.name), lat: first.lat, lon: first.lon } : null;
   };
@@ -248,29 +253,88 @@ export function MapView(p: Props) {
     drawRide(null);
   };
 
-  /** What adding a place to the selected day would do: extra km (rough) and the day's length before and after. */
-  const estimate = (pt: { lat: number; lon: number }) => {
-    const { p: cur, trip: tr } = latest.current;
-    const day = cur.days.find((d) => d.id === cur.selectedDayId);
-    if (!day) return null;
-    const cost = addCostKm(day.stops, pt);
-    const r = cur.routes[day.id];
-    const before = !day.noRiding && r ? r.km : undefined;
-    const after = before !== undefined ? before + cost : undefined;
-    return { cost, before, after, over: after !== undefined && isOverLimit(tr, after) };
+  /**
+   * Which day a place fits: the detour (rough km) it adds to each riding day of the plan, the day's length after,
+   * and the day with the smallest detour.
+   */
+  type Fit = { id: string; num: number; date: string; cost: number; over: boolean };
+  const fitsFor = (pt: { lat: number; lon: number }) => {
+    const { p: cur, trip: tp } = latest.current;
+    const dates = dayDates(tp);
+    const list: Fit[] = [];
+    cur.days.forEach((d, i) => {
+      if (d.noRiding || d.stops.length < 2) return;
+      const cost = addCostKm(d.stops, pt);
+      const r = cur.routes[d.id];
+      list.push({ id: d.id, num: i + 1, date: dates[d.id], cost, over: !!r && isOverLimit(tp, r.km + cost) });
+    });
+    const best = list.reduce<Fit | undefined>((a, f) => (!a || f.cost < a.cost ? f : a), undefined);
+    return { best, sel: list.find((f) => f.id === cur.selectedDayId) };
   };
-  const addLabel = (pt: { lat: number; lon: number }, move = false) => {
-    const { p: cur, t: tr } = latest.current;
-    const e = estimate(pt);
-    const n = cur.selectedDayNum;
-    if (!e || e.cost < 3) return tr(move ? 'map.moveToDay' : 'map.addToDay', { n });
-    return tr(move ? 'map.moveToDayKm' : 'map.addToDayKm', { n, km: Math.round(e.cost) });
+  /** "Tue 17 Aug · detour about 12 km" (or "on the way"), and a warning when the day gets too long. */
+  const fitSub = (f: Fit, real = false) => {
+    const { t: tr, lang: lg, trip: tp } = latest.current;
+    const date = fmtDate(f.date, lg, 'long');
+    const km = Math.round(f.cost);
+    return (f.cost < 3 ? tr('map.fitOnWay', { date }) : tr(real ? 'map.fitDetourReal' : 'map.fitDetour', { date, km })) + (f.over ? tr('map.fitOver', { limit: kmLimit(tp) }) : '');
   };
-  const kmInfo = (pt: { lat: number; lon: number }) => {
-    const { p: cur, t: tr, lang: lg, trip: tp } = latest.current;
-    const e = estimate(pt);
-    if (!e || e.before === undefined || e.after === undefined || e.cost < 3) return '';
-    return `<div class="pop-km${e.over ? ' over' : ''}">${escapeHtml(tr('day'))} ${cur.selectedDayNum}: ${escapeHtml(fmtKm(e.before, lg))} → ${escapeHtml(fmtKm(e.after, lg, true))}${e.over ? '<br>' + escapeHtml(tr('map.overLimit', { limit: kmLimit(tp) })) : ''}</div>`;
+  /**
+   * The first guess is a straight line; Highland roads go round lochs and hills. So each offered day is routed with
+   * the place in it, and the button then says the detour by road.
+   */
+  const refineFits = (node: HTMLElement, pt: { lat: number; lon: number }, fits: Fit[]) => {
+    const btns = [...node.querySelectorAll<HTMLElement>('.pb-two')];
+    const loads = fits.map((f, i) => {
+      const day = latest.current.p.days.find((d) => d.id === f.id);
+      const now = latest.current.p.routes[f.id];
+      if (!day || !now || now.pending || now.approx || day.stops.some((s) => s.kind === 'ferry')) return Promise.resolve(f);
+      const stops = [...day.stops];
+      stops.splice(bestInsertIndex(day.stops, pt), 0, { id: 'probe', name: '', lat: pt.lat, lon: pt.lon, kind: 'sight' });
+      return dayRouteSoon({ ...day, stops }).then((r) => {
+        if (r.approx) return f;
+        const real: Fit = { ...f, cost: Math.max(0, r.km - now.km), over: isOverLimit(latest.current.trip, r.km) };
+        const sub = btns[i]?.querySelector('.pb-sub');
+        if (sub) {
+          sub.textContent = fitSub(real, true);
+          sub.classList.toggle('pb-over', real.over);
+        }
+        return real;
+      });
+    });
+    // With the road km known, the day that fits best goes first (the selected day when it is nearly as good).
+    void Promise.all(loads).then((real) => {
+      const row = btns[0]?.parentElement;
+      if (!row || !node.isConnected || real.length < 2) return;
+      const first = pickFirst(real);
+      const order = real.map((f, i) => ({ f, b: btns[i] })).sort((x, y) => (x.f === first ? -1 : y.f === first ? 1 : x.f.cost - y.f.cost));
+      const after = row.querySelector(':scope > button:not(.pb-two)');
+      order.forEach(({ b }, i) => {
+        row.insertBefore(b, after);
+        b.classList.toggle('btn-primary', i === 0);
+      });
+    });
+  };
+  /** The day to offer first: the selected day when it is nearly as good and not too long where another day is not. */
+  const pickFirst = (fits: Fit[]): Fit | undefined => {
+    const best = fits.reduce<Fit | undefined>((a, f) => (!a || f.cost < a.cost ? f : a), undefined);
+    const sel = fits.find((f) => f.id === latest.current.p.selectedDayId);
+    return sel && best && sel.cost <= best.cost + 15 && !(sel.over && !best.over) ? sel : best;
+  };
+  /** A day worth offering: not much worse than the best one. */
+  const worth = (f: Fit, best: Fit) => f.cost <= Math.max(60, best.cost * 2 + 20);
+  /**
+   * The days to offer for a place: the selected day when it is nearly as good as the best one, else the best day
+   * first and the selected day second (if it is still reasonable).
+   */
+  const dayChoices = (pt: { lat: number; lon: number }, skip?: string): Fit[] => {
+    const { best, sel } = fitsFor(pt);
+    if (!best) return [];
+    const out: Fit[] = [];
+    // The selected day first when it is nearly as good, unless it gets too long and the best day does not.
+    if (sel && pickFirst([sel, best]) === sel) out.push(sel);
+    if (best.id !== sel?.id || !out.length) out.push(best);
+    if (sel && !out.includes(sel) && worth(sel, best)) out.push(sel);
+    return out.filter((f) => f.id !== skip).slice(0, 2);
   };
 
   // Create the map once.
@@ -370,14 +434,19 @@ export function MapView(p: Props) {
       }
       const { lat, lng } = e.lngLat;
       const place: PointPlace = { name: tr('map.pinName'), lat, lon: lng };
-      const node = popupNode(
-        `<div class="small muted">${escapeHtml(tr('map.addHere'))}</div><b class="pop-name">${escapeHtml(tr('search.loading'))}</b>`,
-        [
-          { label: () => addLabel(place), primary: true, onClick: () => (latest.current.p.onAddPoint(place, 'day'), clickPopup.current?.remove()) },
-          { label: tr('map.saveIdea'), onClick: () => (latest.current.p.onAddPoint(place, 'idea'), clickPopup.current?.remove()) },
-        ],
-        () => kmInfo(place),
-      );
+      // The day it fits best (and the selected day, if that works too), each with the detour it means.
+      const fits = dayChoices(place);
+      const node = popupNode(`<div class="small muted">${escapeHtml(tr('map.addHere'))}</div><b class="pop-name">${escapeHtml(tr('search.loading'))}</b>`, [
+        ...fits.map((f, i) => ({
+          label: tr('map.addDay', { n: f.num }),
+          sub: fitSub(f),
+          over: f.over,
+          primary: i === 0,
+          onClick: () => (latest.current.p.onAddPoint(place, 'day', f.id), clickPopup.current?.remove()),
+        })),
+        { label: tr('map.saveIdea'), onClick: () => (latest.current.p.onAddPoint(place, 'idea'), clickPopup.current?.remove()) },
+      ]);
+      refineFits(node, place, fits);
       clickPopup.current?.remove();
       clickPopup.current = new Popup({ offset: 6, className: 'hr-popup', maxWidth: '260px' }).setLngLat(e.lngLat).setDOMContent(node).addTo(map);
       // Name the spot with a free reverse lookup (Photon / OpenStreetMap).
@@ -479,7 +548,7 @@ export function MapView(p: Props) {
     const dayOfQuest = new Map<string, string>();
     for (const d of trip.days) for (const s of d.stops) if (s.questId) dayOfQuest.set(s.questId, d.id);
     const f = p.filter;
-    const act = (id: string, a: QuestAction) => () => latest.current.p.onQuestAction(id, a);
+    const act = (id: string, a: QuestAction, dayId?: string) => () => latest.current.p.onQuestAction(id, a, dayId);
     // While planning a day, only the ideas near it: the map stays readable. "Whole trip" shows them all.
     const selDay = p.days.find((d) => d.id === p.selectedDayId);
     const line = p.scope === 'day' && selDay ? dayCoords(selDay, p.routes[selDay.id]) : [];
@@ -500,24 +569,28 @@ export function MapView(p: Props) {
       const votes = q.votes.length && q.kind === 'side' ? `<div class="small">${escapeHtml(t('quest.wants', { n: q.votes.length }))}</div>` : '';
       const label = { main: t('quest.main'), side: t('legend.planned'), idea: t('legend.idea'), skipped: t('filter.skipped') }[cat];
       const head = `<div class="small muted">${escapeHtml(label)}${onDay ? ' · ' + escapeHtml(t('day')) + ' ' + dayNumber(trip, onDay) : ''}</div><b>${escapeHtml(tx(q.name))}</b>${q.desc ? `<div>${escapeHtml(tx(q.desc))}</div>` : ''}${votes}`;
-      // Planned on another day: move it here. Not planned: add it here. Both show what it does to the day.
+      // Not planned: the day it fits best (and the selected day, if that works too), each with its detour.
+      // Planned on another day: show that day, or move it to a day where it fits about as well.
+      const fits = dayChoices(q, onDay);
+      const choices = fits.map((f, i) => ({
+        label: t(onDay ? 'map.moveDay' : 'map.addDay', { n: f.num }),
+        sub: fitSub(f),
+        over: f.over,
+        primary: i === 0,
+        onClick: act(q.id, 'plan', f.id),
+      }));
       const buttons: PopButton[] = onDay
-        ? [
-            { label: () => addLabel(q, true), primary: true, onClick: act(q.id, 'plan') },
-            { label: t('map.showDay', { n: dayNumber(trip, onDay) }), onClick: () => latest.current.p.onSelectDay(onDay) },
-          ]
-        : [
-            { label: () => addLabel(q), primary: true, onClick: act(q.id, 'plan') },
-            cat === 'skipped' ? { label: t('quest.restore'), onClick: act(q.id, 'restore') } : { label: t('quest.skip'), onClick: act(q.id, 'skip') },
-          ];
+        ? [...choices, { label: t('map.showDay', { n: dayNumber(trip, onDay) }), primary: !choices.length, onClick: () => latest.current.p.onSelectDay(onDay) }]
+        : [...choices, cat === 'skipped' ? { label: t('quest.restore'), onClick: act(q.id, 'restore') } : { label: t('quest.skip'), onClick: act(q.id, 'skip') }];
       buttons.push(q.kind === 'main' ? { label: t('kind.toSide'), onClick: act(q.id, 'side') } : { label: t('kind.toMain'), onClick: act(q.id, 'main') });
-      const node = popupNode(head, buttons, () => kmInfo(q));
+      const node = popupNode(head, buttons);
       const popup = new Popup({ offset: 16, className: 'hr-popup', maxWidth: '260px' }).setDOMContent(node);
       // The photo comes from the Wikipedia cache (loaded in the background for all places).
       popup.on('close', () => hideRide(popup));
       popup.on('open', () => {
         node.refresh();
         showRide(node, q, popup);
+        refineFits(node, q, fits);
         const info = getWiki(photoRef(q.wiki));
         if (info?.thumb && !node.querySelector('.pop-photo')) {
           const img = document.createElement('img');
@@ -625,6 +698,16 @@ export function MapView(p: Props) {
     if (b) map.fitBounds(b, { padding: p.padding, duration: 900, maxZoom: 12.5 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, p.selectedDayId]);
+
+  // The day's base moved (a new stay address): show the day with its new start and end.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !p.refitTick) return;
+    const day = p.days.find((d) => d.id === p.selectedDayId);
+    const b = day && boundsOf(day.stops.map((s) => [s.lon, s.lat] as [number, number]));
+    if (b) map.fitBounds(b, { padding: p.padding, duration: 900, maxZoom: 12.5 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, p.refitTick]);
 
   // Whole trip.
   useEffect(() => {

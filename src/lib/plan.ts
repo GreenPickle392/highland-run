@@ -482,6 +482,81 @@ export function deleteDay(trip: Trip, dayId: string) {
   for (const b of trip.bookings) if (b.type === 'bed' && b.dayIds?.includes(dayId)) b.dayIds = b.dayIds.filter((x) => x !== dayId);
 }
 
+/* ---------- the way home (A / B) ---------- */
+
+/** Adds a free day to one way home, just before its last day (the ride home). Returns its id. */
+export function addWayDay(trip: Trip, variant: Variant, title: Text): string | null {
+  const tail = variantDays(trip, variant);
+  const shared = sharedDays(trip);
+  const ref = tail.length >= 2 ? tail[tail.length - 2] : shared[shared.length - 1];
+  if (!ref || !tail.length) return null;
+  const id = addDayAfter(trip, ref.id, title);
+  const day = trip.days.find((d) => d.id === id);
+  if (!id || !day) return null;
+  day.variant = variant;
+  day.chapterId = tail[tail.length - 1].chapterId;
+  return id;
+}
+
+/** Takes the emptiest day away from one way home: never its last day (the ride home) and never a ferry day. */
+export function removeWayDay(trip: Trip, variant: Variant): Day | null {
+  const tail = variantDays(trip, variant);
+  const main = new Set(trip.quests.filter((q) => q.kind === 'main').map((q) => q.id));
+  const score = (d: Day, i: number) =>
+    d.stops.filter((s) => s.questId && main.has(s.questId)).length * 500 + d.stops.filter((s) => s.kind === 'sight' || s.questId).length * 30 + d.stops.length * 2 - i;
+  const best = tail
+    .slice(0, -1)
+    .map((d, i) => ({ d, i }))
+    .filter(({ d }) => !hasFerry(d))
+    .sort((a, b) => score(a.d, a.i) - score(b.d, b.i))[0]?.d;
+  if (!best) return null;
+  deleteDay(trip, best.id);
+  return best;
+}
+
+/** Renames one way home (its option in the vote). */
+export function setWayLabel(trip: Trip, variant: Variant, label: string) {
+  const o = variantPoll(trip)?.options.find((x) => x.id === variant);
+  if (o) o.label = label;
+}
+
+/** The crew decided: one way home for everyone. Its days become normal days; the other way's days go. */
+export function chooseWay(trip: Trip, variant: Variant) {
+  const other: Variant = variant === 'A' ? 'B' : 'A';
+  for (const d of variantDays(trip, other)) deleteDay(trip, d.id);
+  for (const d of variantDays(trip, variant)) delete d.variant;
+  const ids = new Set(trip.days.map((d) => d.id));
+  for (const b of trip.bookings) if (b.dayIds) b.dayIds = b.dayIds.filter((id) => ids.has(id));
+  for (const p of trip.polls) if (p.dayId && !ids.has(p.dayId)) delete p.dayId;
+  trip.chapters = trip.chapters.filter((c) => trip.days.some((d) => d.chapterId === c.id));
+  const poll = variantPoll(trip);
+  if (poll) poll.closed = true;
+}
+
+/** Two ways home again: the last day becomes way A, a copy of it way B, and the vote opens. */
+export function splitWay(trip: Trip, labels: { A: Text; B: Text; question: Text }) {
+  if (variantDays(trip, 'A').length || variantDays(trip, 'B').length) return;
+  const shared = sharedDays(trip);
+  const last = shared[shared.length - 1];
+  if (!last || shared.length < 2) return;
+  last.variant = 'A';
+  // The copy's stops are plain stops: a quest is planned on one day only.
+  const copy: Day = { ...structuredClone(last), id: uid('d'), variant: 'B', stops: last.stops.map(({ questId: _q, ...s }) => ({ ...s, id: uid('s') })) };
+  trip.days.splice(trip.days.indexOf(last) + 1, 0, copy);
+  for (const b of trip.bookings) if (b.dayIds?.includes(last.id)) b.dayIds.push(copy.id);
+  let poll = variantPoll(trip);
+  if (!poll) {
+    poll = { id: uid('p'), kind: 'variant', question: labels.question, options: [] };
+    trip.polls.unshift(poll);
+  }
+  poll.closed = false;
+  for (const v of ['A', 'B'] as Variant[]) {
+    const o = poll.options.find((x) => x.id === v);
+    if (o) o.votes = [];
+    else poll.options.push({ id: v, label: labels[v], votes: [] });
+  }
+}
+
 /* ---------- progress ---------- */
 
 /**

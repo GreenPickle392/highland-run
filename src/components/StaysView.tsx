@@ -8,7 +8,9 @@ import { googleMapsNavigate } from '../lib/links';
 import { fmtDate, fmtDuration, fmtMoney } from '../i18n';
 import { useStore } from '../store';
 import { Icon } from './Icons';
-import { Empty, PlaceSearch, Stamp, TokenRow, safeUrl } from './ui';
+import { Empty, Stamp, TokenRow, safeUrl } from './ui';
+import { SpotField } from './SpotField';
+import { hasFork, wayName } from './WayHome';
 import { BookingEditor } from './WalletView';
 import type { Tab } from './StartView';
 import { StaysMap } from './StaysMap';
@@ -201,14 +203,16 @@ export function StaysView({ variant, onVariant, onShowDay, onGo }: Props) {
           <span className="chip">{t('stay.chipBooked', { n: booked, total: real.length })}</span>
           {empty.length > 0 && <span className="chip chip-warn">{t('stay.chipOpen', { n: empty.length })}</span>}
           <span className="chip chip-dark">{t('stay.chipCost', { x: eur(perRider) })}</span>
-          <span className="seg seg-mini" role="group" aria-label={t('tl.wayHome')}>
-            {(['A', 'B'] as Variant[]).map((v) => (
-              <button key={v} type="button" className={v === variant ? 'on' : ''} aria-pressed={v === variant} onClick={() => onVariant(v)} title={`${t(v === 'A' ? 'tl.laneA' : 'tl.laneB')}`}>
-                {v}
-                <span className="seg-votes">{poll?.options.find((o) => o.id === v)?.votes.length ?? 0}</span>
-              </button>
-            ))}
-          </span>
+          {hasFork(trip) && (
+            <span className="seg seg-mini" role="group" aria-label={t('tl.wayHome')}>
+              {(['A', 'B'] as Variant[]).map((v) => (
+                <button key={v} type="button" className={v === variant ? 'on' : ''} aria-pressed={v === variant} onClick={() => onVariant(v)} title={`${v} · ${wayName(trip, v, tx)}`}>
+                  {v}
+                  <span className="seg-votes">{poll?.options.find((o) => o.id === v)?.votes.length ?? 0}</span>
+                </button>
+              ))}
+            </span>
+          )}
         </div>
       </header>
 
@@ -454,48 +458,6 @@ function Options({ b, variant, color, withMap }: { b: Booking; variant: Variant;
         })}
       </ul>
     </>
-  );
-}
-
-/** Where a stay or an option is: the address, or a button to add one; a click opens the address search in place. */
-function SpotField({ address, hint, onPick, onClear }: { address?: string; hint?: string; onPick: (at: Spot, name: string) => void; onClear: () => void }) {
-  const { t } = useStore();
-  const [open, setOpen] = useState(false);
-  if (open)
-    return (
-      <div
-        className="spot-search"
-        // Inside a form: Enter picks nothing and sends nothing, Escape closes the search.
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.preventDefault();
-          if (e.key === 'Escape') setOpen(false);
-        }}
-      >
-        <PlaceSearch
-          autoFocus
-          placeholder={t('stay.spotSearch')}
-          onPick={(p) => {
-            onPick({ lat: p.lat, lon: p.lon, address: [p.name, p.sub].filter(Boolean).join(', ') }, p.name);
-            setOpen(false);
-          }}
-        />
-        <button type="button" className="link-btn small" onClick={() => setOpen(false)}>
-          {t('cancel')}
-        </button>
-      </div>
-    );
-  return (
-    <span className={'spot' + (address ? '' : ' spot-empty')}>
-      <button type="button" className="spot-btn" onClick={() => setOpen(true)} title={address ? t('stay.spotChange') : hint}>
-        <Icon name="stop" size={13} />
-        <span className="ellipsis">{address ?? t('stay.spotAdd')}</span>
-      </button>
-      {address && (
-        <button type="button" className="spot-x" onClick={onClear} aria-label={t('stay.spotRemove')} title={t('stay.spotRemove')}>
-          <Icon name="x" size={11} stroke={2.6} />
-        </button>
-      )}
-    </span>
   );
 }
 

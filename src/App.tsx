@@ -55,7 +55,8 @@ export default function App() {
 
   const [selectedDayId, setSelectedDayId] = useState<string>(() => {
     const saved = sessionStorage.getItem('highland-run.day');
-    if (saved && trip.days.some((d) => d.id === saved)) return saved;
+    // '' is the whole trip (no day open).
+    if (saved !== null && (saved === '' || trip.days.some((d) => d.id === saved))) return saved;
     const days = sharedDays(trip);
     return (days.find((d) => d.chapterId === trip.chapters[1]?.id) ?? days[0])?.id ?? '';
   });

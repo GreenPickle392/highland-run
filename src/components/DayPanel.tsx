@@ -3,7 +3,8 @@ import type { Chapter, Day, Quest, Stop, StopKind, Variant } from '../types';
 import type { DayRoute } from '../lib/useRoutes';
 import { forgetRoute } from '../lib/useRoutes';
 import { addCostKm, addDayAfter, addPlaceToDay, challengesNear, dayDates, deleteDay, distanceToLineKm, favouriteThreshold, isOverLimit, kmLimit, moveStop, nameNight, partsNeeded, planQuest, questState, removeStop, setQuestKind, sharedDays, splitDay, type SplitResult } from '../lib/plan';
-import { addStay, nightKind, nightPlace, setNightStay, stayOfNight, stays } from '../lib/stays';
+import { addStay, nightKind, nightPlace, setNightStay, setSpot, stayOfNight, stays } from '../lib/stays';
+import { SpotField } from './SpotField';
 import { fmtTime, stopTimes } from '../lib/times';
 import { nearestTown } from '../lib/geocode';
 import { dayGpx, download, googleMapsDirections, googleMapsNavigate } from '../lib/links';
@@ -30,11 +31,13 @@ interface Props {
   onSelectDay: (id: string) => void;
   onGo: (tab: Tab) => void;
   variant: Variant;
+  /** Show the selected day on the map again (its base moved) */
+  onFocusMap?: () => void;
 }
 
 const KINDS: StopKind[] = ['stop', 'sight', 'food', 'fuel', 'ferry', 'base', 'start'];
 
-export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext, onSelectDay, onGo, variant }: Props) {
+export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext, onSelectDay, onGo, variant, onFocusMap }: Props) {
   const { trip, update, t, tx, lang } = useStore();
   const [menu, setMenu] = useState(false);
   const [moving, setMoving] = useState<string | null>(null);
@@ -42,6 +45,7 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
   const [details, setDetails] = useState(false);
+  const [nightOpen, setNightOpen] = useState(false);
   const [openStop, setOpenStop] = useState<string | null>(null);
   const [limitEdit, setLimitEdit] = useState(false);
   const addBox = useRef<HTMLDivElement>(null);
@@ -210,26 +214,21 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
             <Icon name="clock" size={15} />
             <b>{day.noRiding || !route ? '–' : fmtDuration(route.min, lang)}</b>
           </span>
-          <button type="button" className={'stat stat-grow stat-btn' + (nk === 'open' ? ' stat-open' : '')} title={`${t('night.label')}: ${nightText}`} onClick={() => onGo('stays')}>
+          <button
+            type="button"
+            className={'stat stat-grow stat-btn' + (nk === 'open' ? ' stat-open' : '') + (nightOpen ? ' on' : '')}
+            title={`${t('night.label')}: ${nightText}`}
+            aria-expanded={nightOpen}
+            onClick={() => setNightOpen((o) => !o)}
+          >
             <Icon name="bed" size={15} />
             <b className="ellipsis">{nightText}</b>
             {stay && <Stamp status={stay.status} />}
           </button>
         </div>
-        {!day.noRiding && route && limit > 0 && (
-          <div className={'km-meter' + (over ? ' over' : '')} title={t('day.meter', { km: Math.round(route.km), limit })} aria-hidden="true">
-            <span style={{ width: Math.min(100, (route.km / limit) * 100) + '%' }} />
-          </div>
-        )}
-      </header>
-
-      <div className="day-scroll">
-        {details && (
-          <div className="day-details">
-            <label className="field">
-              <span>{t('edit.title')}</span>
-              <input value={tx(day.title)} onChange={(e) => editDay((d) => (d.title = e.target.value))} />
-            </label>
+        {nightOpen && (
+          // Tonight in place: which stay, and where it is (the map shows the pin and the day starts and ends there).
+          <div className="night-box">
             <label className="field">
               <span>{t('night.label')}</span>
               <select
@@ -248,6 +247,39 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
                 ))}
                 <option value="__new">{t('night.newHere', { place: here ? tx(here.name) : t('stay.newName') })}</option>
               </select>
+            </label>
+            {stay && (
+              <div className="night-spot">
+                <span className="small muted">{t('night.address')}</span>
+                <SpotField
+                  address={stay.address}
+                  hint={t('stay.spotHint')}
+                  onPick={(at) => {
+                    update((d) => setSpot(d, stay.id, null, at), t('undo.spotSet', { name: tx(stay.title) }));
+                    onFocusMap?.();
+                  }}
+                  onClear={() => update((d) => setSpot(d, stay.id, null, null))}
+                />
+              </div>
+            )}
+            <button type="button" className="link-btn small" onClick={() => onGo('stays')}>
+              {t('map.openStays')} <Icon name="right" size={13} />
+            </button>
+          </div>
+        )}
+        {!day.noRiding && route && limit > 0 && (
+          <div className={'km-meter' + (over ? ' over' : '')} title={t('day.meter', { km: Math.round(route.km), limit })} aria-hidden="true">
+            <span style={{ width: Math.min(100, (route.km / limit) * 100) + '%' }} />
+          </div>
+        )}
+      </header>
+
+      <div className="day-scroll">
+        {details && (
+          <div className="day-details">
+            <label className="field">
+              <span>{t('edit.title')}</span>
+              <input value={tx(day.title)} onChange={(e) => editDay((d) => (d.title = e.target.value))} />
             </label>
             <label className="field">
               <span>{t('edit.tip')}</span>
