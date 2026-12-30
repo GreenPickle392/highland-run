@@ -6451,6 +6451,9 @@ button.strip-ch-label.on {
     overflow: hidden;
     transition: height 0.2s ease;
   }
+  .planner.sheet-dragging {
+    transition: none;
+  }
   .planner.sheet-half {
     height: 55%;
   }

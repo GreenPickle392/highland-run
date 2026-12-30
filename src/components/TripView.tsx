@@ -78,9 +78,10 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
     ro.observe(el);
     return () => ro.disconnect();
   }, [mobile, mode]);
-  const drag = useRef<{ y: number; h: number; moved: boolean } | null>(null);
+  const drag = useRef<{ y: number; h: number; last: number; moved: boolean } | null>(null);
   const sheetDown = (e: PointerEvent<HTMLButtonElement>) => {
-    drag.current = { y: e.clientY, h: sheetRef.current?.offsetHeight ?? 0, moved: false };
+    const h = sheetRef.current?.offsetHeight ?? 0;
+    drag.current = { y: e.clientY, h, last: h, moved: false };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const sheetMove = (e: PointerEvent<HTMLButtonElement>) => {
@@ -88,26 +89,32 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
     const el = sheetRef.current;
     if (!d || !el) return;
     const dy = d.y - e.clientY;
-    if (Math.abs(dy) > 6) d.moved = true;
-    if (d.moved) el.style.height = Math.max(90, Math.min(mapHeight(el) - 10, d.h + dy)) + 'px';
+    if (!d.moved && Math.abs(dy) > 6) {
+      d.moved = true;
+      el.classList.add('sheet-dragging'); // follows the finger, no animation
+    }
+    if (!d.moved) return;
+    d.last = Math.max(90, Math.min(mapHeight(el) - 10, d.h + dy));
+    el.style.height = d.last + 'px';
   };
   const sheetUp = () => {
     const d = drag.current;
     const el = sheetRef.current;
     drag.current = null;
     if (!d || !el) return;
+    el.classList.remove('sheet-dragging');
+    el.style.height = '';
     if (!d.moved) return setSheet((s) => (s === 'peek' ? 'half' : s === 'half' ? 'full' : 'peek'));
-    // Snap to the nearest of the three heights.
-    const h = el.offsetHeight;
+    // Snap to the height nearest to where the finger let go; a clear swipe moves at least one step.
     const total = mapHeight(el);
     const peek = ((el.querySelector('.day-head') as HTMLElement | null)?.offsetHeight ?? 160) + 20;
-    const options: [Sheet, number][] = [
-      ['peek', peek],
-      ['half', total * 0.55],
-      ['full', total - 10],
-    ];
-    el.style.height = '';
-    setSheet(options.reduce((a, b) => (Math.abs(b[1] - h) < Math.abs(a[1] - h) ? b : a))[0]);
+    const order: Sheet[] = ['peek', 'half', 'full'];
+    const heights = [peek, total * 0.55, total - 10];
+    let i = heights.reduce((best, h, k) => (Math.abs(h - d.last) < Math.abs(heights[best] - d.last) ? k : best), 0);
+    const from = order.indexOf(sheet);
+    const swipe = d.last - d.h;
+    if (i === from && Math.abs(swipe) > 40) i = Math.max(0, Math.min(2, from + (swipe > 0 ? 1 : -1)));
+    setSheet(order[i]);
   };
   const planDayIds = useMemo(() => new Set(days.map((d) => d.id)), [days]);
   const counts = useMemo(() => {
