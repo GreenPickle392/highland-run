@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Map as MLMap, Marker, NavigationControl, Popup, ScaleControl, type GeoJSONSource, type LngLatBoundsLike } from 'maplibre-gl';
+import { Map as MLMap, Marker, NavigationControl, Popup, ScaleControl, type GeoJSONSource, type LngLat as MLLngLat, type LngLatBoundsLike } from 'maplibre-gl';
 import { HOUSE, STYLE, escapeHtml, firstSymbolLayer, recolor, stayPin, stayPoint, toneOf } from './mapKit';
 import { stayRuns, stays } from '../lib/stays';
 import { PACE, haversineKm, routeStops, segmentKey } from '../lib/routing';
@@ -195,6 +195,21 @@ export function MapView(p: Props) {
     if (r.left - dx < box.left + 8) dx = r.left - box.left - 8;
     if (Math.abs(dx) > 2 || Math.abs(dy) > 2) map.panBy([dx, dy], { duration: 250 });
   };
+
+  /** The popups that are open: a click on the map or Escape closes them. */
+  const openPops = useRef(new Set<Popup>());
+  const track = (pp: Popup) => {
+    pp.on('open', () => openPops.current.add(pp));
+    pp.on('close', () => openPops.current.delete(pp));
+    return pp;
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') for (const pp of [...openPops.current]) pp.remove();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const rideStart = () => {
     const { p: cur, trip: tp, tx: txx } = latest.current;
@@ -420,19 +435,25 @@ export function MapView(p: Props) {
       setReady(true);
     });
 
-    // A click on a route line opens that day; a click anywhere else offers to add a place there.
+    // A click closes an open popup (and does nothing else); a click on a route line opens that day.
+    // Adding a place where nothing is: right-click, or press and hold on a touch screen.
+    let hadPopup = false;
+    const remember = () => (hadPopup = openPops.current.size > 0);
+    map.on('mousedown', remember);
+    map.on('touchstart', remember);
     map.on('click', (e) => {
-      if (playingRef.current) return;
+      if (playingRef.current || hadPopup) return;
       // Pins and stars open their own popup (MapLibre handles that on this same click).
       if ((e.originalEvent.target as HTMLElement | null)?.closest?.('.maplibregl-marker, .maplibregl-popup')) return;
-      const { p: cur, t: tr, lang: lg } = latest.current;
+      const cur = latest.current.p;
       const hit = map.getLayer('hr-all-hit') ? map.queryRenderedFeatures(e.point, { layers: ['hr-all-hit'] }) : [];
       const dayId = hit[0]?.properties?.dayId;
-      if (dayId && dayId !== cur.selectedDayId) {
-        cur.onSelectDay(dayId);
-        return;
-      }
-      const { lat, lng } = e.lngLat;
+      if (dayId && dayId !== cur.selectedDayId) cur.onSelectDay(dayId);
+    });
+    const openSpot = (at: MLLngLat) => {
+      if (playingRef.current) return;
+      const { t: tr, lang: lg } = latest.current;
+      const { lat, lng } = at;
       const place: PointPlace = { name: tr('map.pinName'), lat, lon: lng };
       // The day it fits best (and the selected day, if that works too), each with the detour it means.
       const fits = dayChoices(place);
@@ -448,7 +469,8 @@ export function MapView(p: Props) {
       ]);
       refineFits(node, place, fits);
       clickPopup.current?.remove();
-      clickPopup.current = new Popup({ offset: 6, className: 'hr-popup', maxWidth: '260px' }).setLngLat(e.lngLat).setDOMContent(node).addTo(map);
+      for (const pp of [...openPops.current]) pp.remove();
+      clickPopup.current = track(new Popup({ offset: 6, className: 'hr-popup', maxWidth: '260px' }).setLngLat(at).setDOMContent(node)).addTo(map);
       // Name the spot with a free reverse lookup (Photon / OpenStreetMap).
       fetch(`https://photon.komoot.io/reverse?lat=${lat.toFixed(5)}&lon=${lng.toFixed(5)}&lang=${lg}`)
         .then((r) => r.json())
@@ -462,7 +484,64 @@ export function MapView(p: Props) {
           const el = node.querySelector('.pop-name');
           if (el) el.textContent = place.name;
         });
+    };
+    let lastSpot = 0;
+    map.on('contextmenu', (e) => {
+      e.preventDefault();
+      if (Date.now() - lastSpot < 1000) return; // the long press below already opened it
+      if ((e.originalEvent.target as HTMLElement | null)?.closest?.('.maplibregl-marker, .maplibregl-popup')) return;
+      openSpot(e.lngLat);
     });
+    // Press and hold (touch screens without a context menu, like the iPhone).
+    const canvasBox = map.getCanvasContainer();
+    let hold: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | null = null;
+    let held = false;
+    const letGo = () => {
+      if (hold) clearTimeout(hold.timer);
+      hold = null;
+    };
+    canvasBox.addEventListener(
+      'touchstart',
+      (ev) => {
+        letGo();
+        held = false;
+        const tt = ev.touches[0];
+        if (ev.touches.length !== 1 || (ev.target as HTMLElement).closest?.('.maplibregl-marker, .maplibregl-popup')) return;
+        const r = canvasBox.getBoundingClientRect();
+        const x = tt.clientX - r.left;
+        const y = tt.clientY - r.top;
+        hold = {
+          x: tt.clientX,
+          y: tt.clientY,
+          timer: setTimeout(() => {
+            hold = null;
+            held = true;
+            lastSpot = Date.now();
+            openSpot(map.unproject([x, y]));
+          }, 550),
+        };
+      },
+      { passive: true },
+    );
+    canvasBox.addEventListener(
+      'touchmove',
+      (ev) => {
+        const tt = ev.touches[0];
+        if (hold && (!tt || Math.hypot(tt.clientX - hold.x, tt.clientY - hold.y) > 10)) letGo();
+      },
+      { passive: true },
+    );
+    // Letting go after a hold must not count as a tap (which would close the popup it just opened).
+    canvasBox.addEventListener(
+      'touchend',
+      (ev) => {
+        if (held) ev.preventDefault();
+        held = false;
+        letGo();
+      },
+      { passive: false },
+    );
+    canvasBox.addEventListener('touchcancel', letGo, { passive: true });
     map.on('error', (e) => console.warn('map:', e.error?.message ?? e));
 
     const ro = new ResizeObserver(() => map.resize());
@@ -524,7 +603,7 @@ export function MapView(p: Props) {
         `<b>${escapeHtml(tx(s.name))}</b>${s.time ? `<div class="muted">${escapeHtml(s.time)}</div>` : ''}${s.note ? `<div>${escapeHtml(tx(s.note))}</div>` : ''}`,
         removable ? [{ label: t('map.takeOut', { n: p.selectedDayNum }), onClick: () => latest.current.p.onRemoveStop(s.id) }] : [],
       );
-      const popup = new Popup({ offset: 18, closeButton: false, className: 'hr-popup', maxWidth: '260px' }).setDOMContent(node);
+      const popup = track(new Popup({ offset: 18, closeButton: false, className: 'hr-popup', maxWidth: '260px' }).setDOMContent(node));
       if (s.kind !== 'base') {
         popup.on('open', () => showRide(node, s, popup));
         popup.on('close', () => hideRide(popup));
@@ -584,7 +663,7 @@ export function MapView(p: Props) {
         : [...choices, cat === 'skipped' ? { label: t('quest.restore'), onClick: act(q.id, 'restore') } : { label: t('quest.skip'), onClick: act(q.id, 'skip') }];
       buttons.push(q.kind === 'main' ? { label: t('kind.toSide'), onClick: act(q.id, 'side') } : { label: t('kind.toMain'), onClick: act(q.id, 'main') });
       const node = popupNode(head, buttons);
-      const popup = new Popup({ offset: 16, className: 'hr-popup', maxWidth: '260px' }).setDOMContent(node);
+      const popup = track(new Popup({ offset: 16, className: 'hr-popup', maxWidth: '260px' }).setDOMContent(node));
       // The photo comes from the Wikipedia cache (loaded in the background for all places).
       popup.on('close', () => hideRide(popup));
       popup.on('open', () => {
@@ -627,7 +706,7 @@ export function MapView(p: Props) {
       const from = ids.map((id, i) => (b.dayIds!.includes(id) && ids[i + 1] ? ids[i + 1] : null)).filter((x): x is string => !!x);
       const status = t(('status.' + b.status) as 'status.open');
       const head = `<div class="small muted">${escapeHtml(t('map.stay'))} · ${escapeHtml(nightsN === 1 ? t('booking.night') : t('booking.nights', { n: nightsN }))} · ${escapeHtml(when)}</div><b>${escapeHtml(tx(b.title))}</b><div class="pop-status pop-status-${toneOf(b)}">${escapeHtml(status)}</div><div class="small pop-hint">${escapeHtml(t('map.fromHere'))}</div>${from.length ? `<div class="small pop-from">${escapeHtml(t('map.planFrom'))}</div>` : ''}`;
-      const popup = new Popup({ offset: [0, -40], className: 'hr-popup', maxWidth: '280px' });
+      const popup = track(new Popup({ offset: [0, -40], className: 'hr-popup', maxWidth: '280px' }));
       const node = popupNode(head, [
         ...from.map((id) => ({
           label: `${t('day')} ${ids.indexOf(id) + 1}`,
@@ -664,7 +743,7 @@ export function MapView(p: Props) {
       el.setAttribute('aria-label', tx(c.name));
       const head = `<div class="small muted">${escapeHtml(t(('ch.filter.' + c.kind) as 'ch.filter.sport'))} · ${escapeHtml(t('ch.points', { n: c.points }))}</div><b>${escapeHtml(tx(c.name))}</b><div>${escapeHtml(tx(c.desc))}</div>${c.in.length ? `<div class="small">${escapeHtml(t('ch.inCount', { n: c.in.length }))}</div>` : ''}`;
       const node = popupNode(head, [{ label: t('mapf.allChallenges'), onClick: () => latest.current.p.onOpenChallenges() }]);
-      const popup = new Popup({ offset: 14, className: 'hr-popup', maxWidth: '260px' }).setDOMContent(node);
+      const popup = track(new Popup({ offset: 14, className: 'hr-popup', maxWidth: '260px' }).setDOMContent(node));
       challengeMarkers.current.push(new Marker({ element: el }).setLngLat([c.lon, c.lat]).setPopup(popup).addTo(map));
     }
   }, [ready, p.challenges, p.filter.challenges, t, tx]);

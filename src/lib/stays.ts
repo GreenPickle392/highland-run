@@ -60,9 +60,26 @@ function homeDayIds(trip: Pick<Trip, 'days'>): Set<string> {
 
 export function nightKind(trip: Trip, day: Day, home = homeDayIds(trip)): NightKind {
   if (stayOfNight(trip, day.id)) return 'stay';
+  return day.night ?? autoNight(trip, day, home);
+}
+
+/** What a night without a stay is when nobody chose: at home after the last day, on the ferry after a port. */
+function autoNight(trip: Trip, day: Day, home = homeDayIds(trip)): Exclude<NightKind, 'stay'> {
   if (home.has(day.id)) return 'home';
   if (endsAtFerry(trip, day)) return 'ferry';
   return 'open';
+}
+
+/**
+ * The crew decides where a night is spent without a stay: on the ferry, at home or still open. The night leaves its
+ * stay; a choice the plan would make by itself is not stored.
+ */
+export function setNightKind(trip: Trip, dayId: string, kind: Exclude<NightKind, 'stay'>) {
+  const day = trip.days.find((d) => d.id === dayId);
+  if (!day) return;
+  setNightStay(trip, dayId, null);
+  delete day.night;
+  if (autoNight(trip, day) !== kind) day.night = kind;
 }
 
 /** Every night of one plan, in order. */
@@ -105,6 +122,8 @@ export function nightPlace(day: Day): { name: Text; lat: number; lon: number } |
 export function setNightStay(trip: Trip, dayId: string, stayId: string | null) {
   for (const b of trip.bookings) if (isStay(b) && b.dayIds?.includes(dayId)) b.dayIds = b.dayIds.filter((x) => x !== dayId);
   if (!stayId) return;
+  const day = trip.days.find((d) => d.id === dayId);
+  if (day) delete day.night;
   const b = trip.bookings.find((x) => x.id === stayId);
   if (b) b.dayIds = [...(b.dayIds ?? []), dayId];
   if (b?.address) syncStayStops(trip, b.id);
@@ -114,6 +133,7 @@ export function setNightStay(trip: Trip, dayId: string, stayId: string | null) {
 export function addStay(trip: Trip, name: Text, dayIds: string[], at?: { lat: number; lon: number }): string {
   const id = uid('st');
   for (const d of dayIds) setNightStay(trip, d, null);
+  for (const d of trip.days) if (dayIds.includes(d.id)) delete d.night;
   trip.bookings.push({
     id,
     type: 'bed',
@@ -179,6 +199,57 @@ export function syncStayStops(trip: Trip, stayId: string) {
 export function syncAllStayStops(trip: Trip): Trip {
   for (const b of trip.bookings) if (isStay(b) && b.address) syncStayStops(trip, b.id);
   return trip;
+}
+
+/** The chapter a stay belongs to: the one with most of its nights in this plan (its colour is the stay's colour). */
+export function stayChapter(trip: Trip, b: Booking, variant: Variant): string | undefined {
+  const count = new Map<string, number>();
+  for (const d of planDays(trip, variant)) if (b.dayIds?.includes(d.id)) count.set(d.chapterId, (count.get(d.chapterId) ?? 0) + 1);
+  let best: string | undefined;
+  for (const [id, n] of count) if (!best || n > count.get(best)!) best = id;
+  return best;
+}
+
+export interface StayMismatch {
+  day: Day;
+  num: number;
+  /** the stay of the day's chapter */
+  want: Booking;
+  /** the stay the night is at */
+  has: Booking;
+  /** a neighbouring chapter that stays where this night is: the day could belong there */
+  moveTo?: string;
+}
+
+/**
+ * Nights that do not match their chapter: a chapter that is a stay at one place sleeps at one stay (the one with most
+ * of its nights), so a night of one of its days at another stay is probably a slip (a night or a day too many).
+ * The night before a chapter starts (riding in) belongs to the chapter before and is not checked against this one.
+ */
+export function chapterStayMismatches(trip: Trip, variant: Variant): StayMismatch[] {
+  const days = planDays(trip, variant);
+  const main = new Map<string, Booking>();
+  for (const ch of trip.chapters) {
+    if (!ch.stay) continue;
+    const count = new Map<Booking, number>();
+    for (const d of days) {
+      const s = d.chapterId === ch.id ? stayOfNight(trip, d.id) : undefined;
+      if (s) count.set(s, (count.get(s) ?? 0) + 1);
+    }
+    let best: Booking | undefined;
+    for (const [s, n] of count) if (!best || n > count.get(best)!) best = s;
+    if (best) main.set(ch.id, best);
+  }
+  const out: StayMismatch[] = [];
+  days.forEach((d, i) => {
+    const want = main.get(d.chapterId);
+    const has = stayOfNight(trip, d.id);
+    if (!want || !has || has.id === want.id) return;
+    const alone = days.filter((x) => x.chapterId === d.chapterId).length === 1;
+    const near = [days[i - 1], days[i + 1]].find((x) => x && x.chapterId !== d.chapterId && main.get(x.chapterId)?.id === has.id);
+    out.push({ day: d, num: i + 1, want, has, ...(near && !alone ? { moveTo: near.chapterId } : {}) });
+  });
+  return out;
 }
 
 /** The days that start at a stay: the day after each of its nights in this plan. */

@@ -3,8 +3,8 @@ import type { Trip } from '../types';
 import { createSeed, seedDaysV5 } from '../data/seed';
 import { isTrip, migrate } from '../store';
 import { addChapter, ferryHomeBooked, mergeChapter, moveRunTo, removeChapter, setChapter, sharedRuns, splitChapterAt } from './chapters';
-import { addCostKm, addDayAfter, addWayDay, chooseWay, dayDates, deleteDay, insertCostKm, moveDay, moveStopToDay, planDays, planQuest, removeSaveKm, removeWayDay, setWayLabel, sharedDays, splitWay, variantDays, variantPoll } from './plan';
-import { addOption, addStay, bookOption, daysFromStay, leadingOption, nights, setNightStay, setSpot, sightsOf, stayOfNight, stayRuns, syncAllStayStops, toV6, voteOption, type TripV5 } from './stays';
+import { addCostKm, addDayAfter, addWayDay, chooseWay, dayDates, deleteDay, insertCostKm, moveDay, moveStopToDay, planDays, planQuest, removeSaveKm, removeWayDay, setDayChapter, setWayLabel, sharedDays, splitWay, variantDays, variantPoll } from './plan';
+import { addOption, addStay, bookOption, chapterStayMismatches, daysFromStay, leadingOption, nightKind, nights, setNightKind, setNightStay, setSpot, sightsOf, stayChapter, stayOfNight, stayRuns, syncAllStayStops, toV6, voteOption, type TripV5 } from './stays';
 import { fmtTime, legMinutes, parseTime, stopTimes } from './times';
 
 const trip = (): Trip => createSeed();
@@ -380,4 +380,44 @@ describe('format 5 → 6 on its own', () => {
     expect(variantPoll(t)!.options.every((o) => o.votes.length === 0)).toBe(true);
     expect(isTrip(t)).toBe(true);
   });
+
+  it('lets the crew choose a night on the ferry, at home or open, and a stay replaces that choice', () => {
+    const t = trip();
+    const ferry = nights(t, 'A').find((n) => n.kind === 'ferry')!.day;
+    setNightKind(t, ferry.id, 'open');
+    expect(nightKind(t, ferry)).toBe('open');
+    expect(ferry.night).toBe('open');
+    setNightKind(t, ferry.id, 'ferry');
+    expect(nightKind(t, ferry)).toBe('ferry');
+    expect(ferry.night).toBeUndefined(); // the plan works that out by itself
+    const open = planDays(t, 'A')[3];
+    setNightKind(t, open.id, 'ferry');
+    expect(nightKind(t, open)).toBe('ferry');
+    expect(stayOfNight(t, open.id)).toBeUndefined();
+    setNightStay(t, open.id, 'b5');
+    expect(nightKind(t, open)).toBe('stay');
+    expect(open.night).toBeUndefined();
+    expect(isTrip(t)).toBe(true);
+  });
+
+  it('finds nights that do not match their chapter and offers the neighbouring chapter', () => {
+    const t = trip();
+    expect(chapterStayMismatches(t, 'A')).toEqual([]);
+    const b3 = t.bookings.find((b) => b.id === 'b3')!;
+    const days = planDays(t, 'A');
+    const ch = stayChapter(t, b3, 'A')!;
+    expect(t.chapters.find((c) => c.id === ch)!.stay).toBe(true);
+    // The first day of the next stay chapter sleeps one night longer at the old base.
+    const i = days.findIndex((d, k) => k > 0 && d.chapterId !== ch && days[k - 1].chapterId === ch);
+    const next = days[i];
+    expect(t.chapters.find((c) => c.id === next.chapterId)!.stay).toBe(true);
+    setNightStay(t, next.id, 'b3');
+    const [m] = chapterStayMismatches(t, 'A');
+    expect(m.day.id).toBe(next.id);
+    expect(m.has.id).toBe('b3');
+    expect(m.moveTo).toBe(ch);
+    setDayChapter(t, next.id, m.moveTo!);
+    expect(chapterStayMismatches(t, 'A')).toEqual([]);
+  });
 });
+

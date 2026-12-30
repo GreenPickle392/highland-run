@@ -482,6 +482,12 @@ export function deleteDay(trip: Trip, dayId: string) {
   for (const b of trip.bookings) if (b.type === 'bed' && b.dayIds?.includes(dayId)) b.dayIds = b.dayIds.filter((x) => x !== dayId);
 }
 
+/** A day at the edge of its chapter joins the chapter next to it. */
+export function setDayChapter(trip: Trip, dayId: string, chapterId: string) {
+  const d = trip.days.find((x) => x.id === dayId);
+  if (d && trip.chapters.some((c) => c.id === chapterId)) d.chapterId = chapterId;
+}
+
 /* ---------- the way home (A / B) ---------- */
 
 /** Adds a free day to one way home, just before its last day (the ride home). Returns its id. */

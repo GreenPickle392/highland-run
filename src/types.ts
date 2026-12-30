@@ -48,6 +48,11 @@ export interface Day {
   tip?: Text;
   /** Bikes rest: stops are shown, but no road route is drawn. */
   noRiding?: boolean;
+  /**
+   * Where this night is spent when it has no stay, if the crew chose it: on the ferry, at home or still open.
+   * Without it the plan works it out (the day ends at a ferry port, the last day ends at home).
+   */
+  night?: 'ferry' | 'home' | 'open';
   stops: Stop[];
 }
 

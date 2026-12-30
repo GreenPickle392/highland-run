@@ -47,6 +47,10 @@ const MODE_KEY = 'highland-run.route-mode';
 export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo }: Props) {
   const { trip, update, me, t, tx, lang } = useStore();
   const mobile = useIsMobile();
+  // On a computer the day panel folds away for a bigger map (each browser remembers it); on a phone it is the sheet.
+  const [panelOpen, setPanelOpen] = useState(() => localStorage.getItem('highland-run.panel') !== 'closed');
+  useEffect(() => localStorage.setItem('highland-run.panel', panelOpen ? 'open' : 'closed'), [panelOpen]);
+  const folded = !mobile && !panelOpen;
   const days = useMemo(() => planDays(trip, variant), [trip, variant]);
   const routes = useDayRoutes(trip.days);
   const [overviewTick, setOverviewTick] = useState(0);
@@ -201,7 +205,7 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
     );
 
   return (
-    <div className="route-view" style={{ '--sheet-h': sheetH + 'px' } as CSSProperties}>
+    <div className={'route-view' + (folded ? ' panel-closed' : '')} style={{ '--sheet-h': sheetH + 'px' } as CSSProperties}>
       <DayStrip trip={trip} variant={variant} selectedDayId={day?.id ?? null} onSelect={selectDay} onVariant={onVariant} lead={modeSwitch} over={over} onGo={onGo} onSelectId={onSelectDay} />
       <aside className={'planner sheet-' + sheet} ref={sheetRef}>
         <button
@@ -237,6 +241,16 @@ export function TripView({ variant, onVariant, selectedDayId, onSelectDay, onGo 
       </aside>
 
       <div className="route-map">
+        <button
+          type="button"
+          className="panel-tab"
+          onClick={() => setPanelOpen((o) => !o)}
+          aria-expanded={!folded}
+          aria-label={folded ? t('panel.show') : t('panel.hide')}
+          title={folded ? t('panel.show') : t('panel.hide')}
+        >
+          <Icon name={folded ? 'right' : 'left'} size={16} stroke={2.6} />
+        </button>
         <MapView
           days={days}
           routes={routes}

@@ -3,8 +3,9 @@ import type { Chapter, Day, Quest, Stop, StopKind, Variant } from '../types';
 import type { DayRoute } from '../lib/useRoutes';
 import { forgetRoute } from '../lib/useRoutes';
 import { addCostKm, addDayAfter, addPlaceToDay, challengesNear, dayDates, deleteDay, distanceToLineKm, favouriteThreshold, isOverLimit, kmLimit, moveStop, nameNight, partsNeeded, planQuest, questState, removeStop, setQuestKind, sharedDays, splitDay, type SplitResult } from '../lib/plan';
-import { addStay, nightKind, nightPlace, setNightStay, setSpot, stayOfNight, stays } from '../lib/stays';
+import { nightKind, setSpot, stayOfNight } from '../lib/stays';
 import { SpotField } from './SpotField';
+import { NightSelect } from './NightSelect';
 import { fmtTime, stopTimes } from '../lib/times';
 import { nearestTown } from '../lib/geocode';
 import { dayGpx, download, googleMapsDirections, googleMapsNavigate } from '../lib/links';
@@ -104,7 +105,6 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
   // Where we sleep tonight.
   const nk = nightKind(trip, day);
   const stay = stayOfNight(trip, day.id);
-  const here = nightPlace(day);
   const nightText = stay ? tx(stay.title) : t(('night.' + nk) as 'night.open');
 
   // Times work themselves out from the first stop, the riding and the stops on the way.
@@ -231,22 +231,7 @@ export function DayPanel({ day, num, route, chapter, chapterNum, onPrev, onNext,
           <div className="night-box">
             <label className="field">
               <span>{t('night.label')}</span>
-              <select
-                value={stay?.id ?? ''}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v === '__new') update((d) => void addStay(d, here?.name ?? t('stay.newName'), [day.id], here), t('undo.stayAdded'));
-                  else update((d) => setNightStay(d, day.id, v || null), t('undo.nightSet'));
-                }}
-              >
-                <option value="">{nk === 'stay' ? t('night.open') : t(('night.' + nk) as 'night.open')}</option>
-                {stays(trip).map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {tx(b.title)}
-                  </option>
-                ))}
-                <option value="__new">{t('night.newHere', { place: here ? tx(here.name) : t('stay.newName') })}</option>
-              </select>
+              <NightSelect day={day} />
             </label>
             {stay && (
               <div className="night-spot">

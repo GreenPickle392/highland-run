@@ -1,14 +1,16 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import type { Booking, Currency, Variant } from '../types';
 import { bookingEur, toEur } from '../lib/money';
-import { planDays, variantPoll } from '../lib/plan';
-import { addOption, addStay, bookOption, daysFromStay, deleteStay, leadingOption, nightPlace, nights, removeOption, setNightStay, setSpot, sightsOf, stayRuns, stays, voteOption, type Night, type Spot } from '../lib/stays';
+import { planDays, setDayChapter, variantPoll } from '../lib/plan';
+import { addOption, bookOption, chapterStayMismatches, daysFromStay, deleteStay, leadingOption, nightPlace, nights, removeOption, setNightStay, setSpot, sightsOf, stayChapter, stayRuns, stays, voteOption, type Night, type Spot } from '../lib/stays';
 import { useRideTimes } from '../lib/useRideTimes';
 import { googleMapsNavigate } from '../lib/links';
 import { fmtDate, fmtDuration, fmtMoney } from '../i18n';
 import { useStore } from '../store';
 import { Icon } from './Icons';
-import { Empty, Stamp, TokenRow, safeUrl } from './ui';
+import { Empty, Popover, Stamp, TokenRow, safeUrl } from './ui';
+import { NightSelect } from './NightSelect';
+import { ChapterEditor, roman } from './Chapters';
 import { SpotField } from './SpotField';
 import { hasFork, wayName } from './WayHome';
 import { BookingEditor } from './WalletView';
@@ -29,6 +31,8 @@ const COLORS = ['#2F7D4F', '#7B4FA0', '#0065BD', '#B85C0E', '#0E7C7C', '#AD1457'
 export function StaysView({ variant, onVariant, onShowDay, onGo }: Props) {
   const { trip, update, t, tx, lang, rn } = useStore();
   const [editing, setEditing] = useState<Booking | null>(null);
+  const [nightEdit, setNightEdit] = useState<{ n: Night; el: HTMLElement } | null>(null);
+  const [chEdit, setChEdit] = useState<{ id: string; el: HTMLElement } | null>(null);
   const list = nights(trip, variant);
   const real = list.filter((n) => n.kind !== 'home');
   const all = stays(trip);
@@ -38,7 +42,13 @@ export function StaysView({ variant, onVariant, onShowDay, onGo }: Props) {
   const isBooked = (n: Night) => (n.kind === 'stay' ? n.stay!.status === 'booked' || n.stay!.status === 'deposit' : n.kind === 'ferry' && ferryBooked(n));
   const booked = real.filter(isBooked).length;
   const empty = real.filter((n) => n.kind === 'open');
-  const color = (b: Booking) => COLORS[all.indexOf(b) % COLORS.length];
+  // A stay has the colour of its chapter (the one with most of its nights), as in the day strip on Route.
+  const color = (b: Booking) => trip.chapters.find((c) => c.id === stayChapter(trip, b, variant))?.color ?? COLORS[all.indexOf(b) % COLORS.length];
+  const mismatches = chapterStayMismatches(trip, variant);
+  const chapterName = (id: string) => {
+    const i = trip.chapters.findIndex((c) => c.id === id);
+    return i < 0 ? '' : `${roman(i)} · ${tx(trip.chapters[i].name)}`;
+  };
   const inPlan = all.filter((b) => stayRuns(trip, b, variant).length > 0).sort((a, b) => stayRuns(trip, a, variant)[0].date.localeCompare(stayRuns(trip, b, variant)[0].date));
   const others = all.filter((b) => !inPlan.includes(b));
   /** Price of a stay (or of the option in the lead while it is open), in euro for the whole group. */
@@ -50,10 +60,18 @@ export function StaysView({ variant, onVariant, onShowDay, onGo }: Props) {
   const perRider = inPlan.reduce((a, b) => a + (cost(b)?.eur ?? 0), 0) / riders;
   const poll = variantPoll(trip);
 
-  // Consecutive nights at the same place form one block of the strip.
+  // The chapters above the nights, as in the day strip on Route.
+  const chapterRuns: { id: string; start: number; len: number }[] = [];
+  list.forEach((n, i) => {
+    const last = chapterRuns[chapterRuns.length - 1];
+    if (last && last.id === n.day.chapterId) last.len++;
+    else chapterRuns.push({ id: n.day.chapterId, start: i, len: 1 });
+  });
+
+  // Consecutive nights at the same stay form one block of the strip; every other night is a block of its own.
   const blocks: { start: number; len: number; n: Night; key: string }[] = [];
   list.forEach((n, i) => {
-    const key = n.kind === 'stay' ? n.stay!.id : n.kind + (n.kind === 'open' ? i : '');
+    const key = n.kind === 'stay' ? n.stay!.id : n.kind + i;
     const last = blocks[blocks.length - 1];
     if (last && last.key === key) last.len++;
     else blocks.push({ start: i, len: 1, n, key });
@@ -63,29 +81,6 @@ export function StaysView({ variant, onVariant, onShowDay, onGo }: Props) {
     stayRuns(trip, b, variant)
       .map((r) => `${fmtDate(r.date, lang, 'long')} → ${fmtDate(r.until, lang, 'long')} · ${r.nights === 1 ? t('booking.night') : t('booking.nights', { n: r.nights })}`)
       .join(' · ');
-
-  const chooser = (n: Night) => {
-    const place = nightPlace(n.day);
-    return (
-      <select
-        value=""
-        aria-label={t('stay.choose')}
-        onChange={(e) => {
-          const v = e.target.value;
-          if (v === '__new') update((d) => void addStay(d, place?.name ?? t('stay.newName'), [n.day.id], place), t('undo.stayAdded'));
-          else if (v) update((d) => setNightStay(d, n.day.id, v), t('undo.nightSet'));
-        }}
-      >
-        <option value="">{t('stay.choose')}</option>
-        {all.map((b) => (
-          <option key={b.id} value={b.id}>
-            {tx(b.title)}
-          </option>
-        ))}
-        <option value="__new">{t('night.newHere', { place: place ? tx(place.name) : t('stay.newName') })}</option>
-      </select>
-    );
-  };
 
   /** One night more after the stay's last night, or one less. */
   const extend = (b: Booking, dir: 1 | -1) => {
@@ -218,12 +213,30 @@ export function StaysView({ variant, onVariant, onShowDay, onGo }: Props) {
 
       <section className="card nights-card" aria-label={t('stay.nightsTitle')}>
         <div className="nights-grid" style={{ gridTemplateColumns: `repeat(${list.length}, minmax(70px, 1fr))` }}>
-          {list.map((n) => (
-            <button key={n.day.id} type="button" className="ngrid-date" onClick={() => onShowDay(n.day.id)} title={`${t('day')} ${n.num} · ${tx(n.day.title)}`}>
-              <span>{fmtDate(n.date, lang, 'dow')}</span>
-              <b>{fmtDate(n.date, lang, 'dm')}</b>
-            </button>
-          ))}
+          {chapterRuns.map((r) => {
+            const ch = trip.chapters.find((c) => c.id === r.id);
+            return (
+              <button
+                key={r.id + r.start}
+                type="button"
+                className={'ngrid-ch' + (ch?.stay ? '' : ' road')}
+                style={{ gridColumn: `${r.start + 1} / span ${r.len}`, '--c': ch?.color } as CSSProperties}
+                onClick={(e) => setChEdit({ id: r.id, el: e.currentTarget })}
+                title={t('chapter.edit')}
+              >
+                <span className="ellipsis">{chapterName(r.id)}</span>
+              </button>
+            );
+          })}
+          {list.map((n) => {
+            const off = mismatches.some((m) => m.day.id === n.day.id);
+            return (
+              <button key={n.day.id} type="button" className={'ngrid-date' + (off ? ' warn' : '')} onClick={() => onShowDay(n.day.id)} title={`${t('day')} ${n.num} · ${tx(n.day.title)}`}>
+                <span>{fmtDate(n.date, lang, 'dow')}</span>
+                <b>{fmtDate(n.date, lang, 'dm')}</b>
+              </button>
+            );
+          })}
           {blocks.map((bl) => {
             const n = bl.n;
             const style = { gridColumn: `${bl.start + 1} / span ${bl.len}`, ...(n.stay ? { '--c': color(n.stay) } : {}) } as CSSProperties;
@@ -236,7 +249,10 @@ export function StaysView({ variant, onVariant, onShowDay, onGo }: Props) {
                 className={'nblock nblock-' + n.kind + (ok ? ' ok' : '')}
                 style={style}
                 title={label}
-                onClick={() => document.getElementById(n.kind === 'stay' ? 'stay-' + n.stay!.id : n.kind === 'open' ? 'stays-open' : '')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                aria-haspopup={n.kind === 'stay' ? undefined : 'dialog'}
+                onClick={(e) =>
+                  n.kind === 'stay' ? document.getElementById('stay-' + n.stay!.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }) : setNightEdit({ n, el: e.currentTarget })
+                }
               >
                 {ok && <Icon name="check" size={13} stroke={3} />}
                 <span className="ellipsis">{label}</span>
@@ -245,8 +261,52 @@ export function StaysView({ variant, onVariant, onShowDay, onGo }: Props) {
             );
           })}
         </div>
+        {mismatches.map((m) => (
+          // A night that does not match its chapter (as the day strip on Route shows it), with both ways to fix it.
+          <div key={m.day.id} className="note note-warn nights-off">
+            <Icon name="warn" size={16} />
+            <span>
+              {t('stay.offChapter', {
+                day: `${t('day')} ${m.num} (${fmtDate(list[m.num - 1]?.date ?? '', lang, 'long')})`,
+                chapter: chapterName(m.day.chapterId),
+                has: tx(m.has.title),
+              })}
+            </span>
+            <button type="button" className="btn btn-small" onClick={() => update((d) => setNightStay(d, m.day.id, m.want.id), t('undo.nightSet'))}>
+              {t('stay.offSleep', { stay: tx(m.want.title) })}
+            </button>
+            {m.moveTo && (
+              <button type="button" className="btn btn-small" onClick={() => update((d) => setDayChapter(d, m.day.id, m.moveTo!), t('undo.dayChapter', { n: m.num }))}>
+                {t('stay.offMove', { n: m.num, chapter: chapterName(m.moveTo) })}
+              </button>
+            )}
+          </div>
+        ))}
         <p className="small muted nights-hint">{t('stay.linked')}</p>
       </section>
+      {nightEdit && (
+        <Popover anchor={nightEdit.el} onClose={() => setNightEdit(null)} label={t('night.label')} width={290}>
+          <div className="chx">
+            <div className="chx-head">
+              <b>{fmtDate(nightEdit.n.date, lang, 'long')}</b>
+              <span className="small muted ellipsis">
+                {t('day')} {nightEdit.n.num} · {tx(nightEdit.n.day.title)}
+              </span>
+              <button type="button" className="icon-btn icon-btn-small" onClick={() => setNightEdit(null)} aria-label={t('close')}>
+                <Icon name="x" size={14} />
+              </button>
+            </div>
+            <label className="field">
+              <span>{t('night.label')}</span>
+              <NightSelect day={nightEdit.n.day} />
+            </label>
+            <button type="button" className="link-btn small" onClick={() => onShowDay(nightEdit.n.day.id)}>
+              {t('stay.openDay', { n: nightEdit.n.num })} <Icon name="right" size={13} />
+            </button>
+          </div>
+        </Popover>
+      )}
+      {chEdit && <ChapterEditor key={chEdit.id} chapterId={chEdit.id} anchor={chEdit.el} onClose={() => setChEdit(null)} onGo={onGo} />}
 
       <div className="stays-cols">
         <details className="card stays-map-card" open>
@@ -269,7 +329,7 @@ export function StaysView({ variant, onVariant, onShowDay, onGo }: Props) {
                       {t('day')} {n.num} · {tx(n.day.title)}
                       {nightPlace(n.day) && <> · {t('stay.endsAt', { place: tx(nightPlace(n.day)!.name) })}</>}
                     </span>
-                    {chooser(n)}
+                    <NightSelect day={n.day} />
                   </li>
                 ))}
               </ul>
